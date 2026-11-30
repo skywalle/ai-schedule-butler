@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { DAY, TODAY, fmtDayCn, fmtTime, midnight, statusOf, tagListOf } from '../lib/todo.js'
 import { gcolor } from './Sidebar'
 import type { Dept, Emp, Item } from '../lib/types'
@@ -10,6 +10,7 @@ const TOMATO = (
     <path d="M12 6.5c0-1.6 1-2.6 2.4-3.1M12 6.5c-.4-1.4-1.8-2-3.2-2.1M12 6.5v1.8" />
   </svg>
 )
+const PLUS = <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
 
 /* 一条完成动态：谁、哪件、完成当天、完成质量（相对到期日提前/逾期几天）。 */
 interface Ev {
@@ -42,16 +43,28 @@ function badgeOf(e: Ev) {
 
 /* 完成动态：按天分组的时间线流 + 右侧本周概览与近 7 天完成榜。
    只认带完成时刻的已完成项，新的在最上面。 */
-export default function Feed({ items, deptList, empList, empMap, deptMap, onEdit }: {
+export default function Feed({ items, deptList, empList, empMap, deptMap, onEdit, onAdd }: {
   items: Item[]
   deptList: Dept[]
   empList: Emp[]
   empMap: Map<number, string>
   deptMap: Map<number, string>
   onEdit: (i: Item) => void
+  onAdd: (text: string) => void
 }) {
   /* 筛选条件：全部 / 某个部门 / 某个员工，同一时刻只生效一个。 */
   const [filter, setFilter] = useState<Filter>({ kind: 'all' })
+
+  /* 页内快速录入：提交走原生 form，IME 组字中的回车被浏览器吞掉，不会误提交。 */
+  const [text, setText] = useState('')
+  const inputEl = useRef<HTMLInputElement>(null)
+  const submit = () => {
+    const t = text.trim()
+    if (!t) return
+    onAdd(t)
+    setText('')
+    inputEl.current?.focus()
+  }
 
   const evList = useMemo<Ev[]>(() => {
     const list = items.filter(i => statusOf(i) === 2 && i.at).map(i => {
@@ -113,16 +126,26 @@ export default function Feed({ items, deptList, empList, empMap, deptMap, onEdit
   const dayLabel = (d: number) =>
     d === TODAY ? '今天' : d === TODAY - DAY ? '昨天' : fmtDayCn(d)
 
-  if (!evList.length) return (
-    <div className="empty">
-      {CHECK}
-      <div>还没有完成记录。<br />去「清单」勾掉一件事，这里就会出现第一条动态。</div>
-    </div>
-  )
-
+  /* 录入条常驻在动态流上方，空清单时也能直接添加。 */
   return (
     <div className="feed2">
       <div className="feed-main">
+        <form className="composer feed-add" onSubmit={e => { e.preventDefault(); submit() }}>
+          <input ref={inputEl} type="text" value={text}
+                 placeholder="回车快速添加：明天 交周报 重要 #工作"
+                 enterKeyHint="done" autoComplete="off"
+                 onChange={e => setText(e.target.value)} />
+          <button className="addbtn" type="submit" aria-label="添加">{PLUS}</button>
+        </form>
+
+        {!evList.length && (
+          <div className="empty">
+            {CHECK}
+            <div>还没有完成记录。<br />去「清单」勾掉一件事，这里就会出现第一条动态。</div>
+          </div>
+        )}
+
+        {!!evList.length && <>
         <div className="chiprow feed-filter">
           <button className={'chip' + (filter.kind === 'all' ? ' on' : '')} onClick={() => setFilter({ kind: 'all' })}>全部</button>
           {deptList.map(d => (
@@ -170,8 +193,10 @@ export default function Feed({ items, deptList, empList, empMap, deptMap, onEdit
             </div>
           </div>
         ))}
+        </>}
       </div>
 
+      {!!evList.length && (
       <aside className="feed-side">
         <div className="grouphead"><span>这一周</span></div>
         <div className="wkstat">
@@ -193,6 +218,7 @@ export default function Feed({ items, deptList, empList, empMap, deptMap, onEdit
           ))}
         </div>
       </aside>
+      )}
     </div>
   )
 }

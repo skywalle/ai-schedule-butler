@@ -8,6 +8,27 @@ import type { Dept, Emp, Item, State } from '../lib/types'
 const PEN = <svg viewBox="0 0 24 24"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/></svg>
 const X = <svg viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6L6 18" strokeLinecap="round" strokeWidth="2"/></svg>
 
+/* SSO 用户名绑定：输入框持本地草稿，blur/Enter 才提交，避免每键都整包同步。
+   外部状态覆盖（如同步刷新）时靠 key 重挂载草稿。 */
+function SsoBind({ emp, onPatch }: { emp: Emp; onPatch: (f: (s: State) => State) => void }) {
+  const [draft, setDraft] = useState(emp.ssoUser || '')
+  const commit = () => {
+    const v = draft.trim()
+    if (v === (emp.ssoUser || '')) return
+    onPatch(s => ({
+      ...s,
+      empList: (s.empList || []).map(x => x.id === emp.id ? { ...x, ssoUser: v || undefined } : x),
+    }))
+    if (!v) Kit.toast('已清除 SSO 绑定')
+  }
+  return (
+    <input className="tsso" value={draft} placeholder="SSO 用户名" spellCheck={false}
+           onChange={e => setDraft(e.target.value)}
+           onBlur={commit}
+           onKeyDown={e => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
+  )
+}
+
 /* 部门与员工管理：所有改动直接 patch 全站状态，随整包同步落库。
    删除部门级联删除其员工，并清除任务上的相关指派。 */
 export default function Team({ items, deptList, empList, onPatch }: {
@@ -143,6 +164,7 @@ export default function Team({ items, deptList, empList, onPatch }: {
         {empList.map(e => (
           <div className="trow" key={e.id}>
             <span className="tnm">{e.n}</span>
+            <SsoBind key={e.id + ':' + (e.ssoUser || '')} emp={e} onPatch={onPatch} />
             <span className="tdept">
               {deptList.map(d => (
                 <button key={d.id} className={'chip' + (e.deptId === d.id ? ' on' : '')}

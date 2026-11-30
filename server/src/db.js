@@ -33,6 +33,32 @@ async function initSchema() {
         ON UPDATE CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`;
   await getPool().query(sql);
+  /* 会话表：token 只存 sha256 摘要，原值只在 Cookie 里流转。时间一律上海 wall-clock。 */
+  const sessionSql = `
+    CREATE TABLE IF NOT EXISTS session (
+      token CHAR(64) PRIMARY KEY,
+      username VARCHAR(128) NOT NULL,
+      expire_at DATETIME NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`;
+  await getPool().query(sessionSql);
+  /* 部门与员工独立成表：id 由前端 nid 发号，不用自增；sso_user 唯一，NULL 为未绑定。 */
+  const deptSql = `
+    CREATE TABLE IF NOT EXISTS dept (
+      id BIGINT PRIMARY KEY,
+      n VARCHAR(255) NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`;
+  await getPool().query(deptSql);
+  const empSql = `
+    CREATE TABLE IF NOT EXISTS emp (
+      id BIGINT PRIMARY KEY,
+      n VARCHAR(255) NOT NULL,
+      dept_id BIGINT NOT NULL,
+      sso_user VARCHAR(128) NULL,
+      UNIQUE KEY uk_emp_sso_user (sso_user),
+      CONSTRAINT fk_emp_dept FOREIGN KEY (dept_id) REFERENCES dept (id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`;
+  await getPool().query(empSql);
+  await getPool().query(sql);
 }
 
 async function ping() {

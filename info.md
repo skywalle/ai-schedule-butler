@@ -61,11 +61,15 @@ dist/                 已构建产物，可直接静态部署
 
 `server/src/mcp/server.js` 是一个 stdio 传输的 MCP server（`cd server && npm run mcp`），
 让 AI 助手直接管理待办。数据访问复用 `repo/state.js`，校验复用 `repo/check-state.js`，
-新增条目复用前端 `parseInput`，「明天 交周报 !」这类自然语言与网页录入语义一致。
+新增条目复用前端 `parseInput`，自然语言录入与网页语义一致；日期换算全走
+`src/lib/todo.js`，时区锁死 Asia/Shanghai。结果同时给文本与 structuredContent。
 
-工具：`getListTodo`（过滤读取，结果含每条已完成的番茄数 `pomo`）、`addItemTodo`（自然语言新增）、`setStatusTodo`、
-`patchItemTodo`（改标题/日期/优先级/象限/关键字/备注）、`setAssignTodo`（指派）、
-`removeItemTodo`（批量删除）、`getListDept` / `getListEmp`。
+工具（16 个）：读取 `getListTodo`（过滤/排序/分页，结果含番茄数 `pomo`）、
+`getStatTodo`（总览统计）、`getListDept` / `getListEmp`；待办写入 `addItemTodo`、
+`addListTodo`（批量）、`setStatusTodo`（单条/批量）、`patchItemTodo`（改内容/日期/象限/关键字/备注/番茄数）、
+`setAssignTodo`（部门/员工/执行/提交四路指派，不传=不变、0=清除）、`removeItemTodo`；
+团队写入 `addItemDept`、`renameItemDept`、`removeItemDept`（级联）、
+`addItemEmp`、`moveItemEmp`、`removeItemEmp`（级联清除指派）。
 
 番茄钟（25 分钟专注 + 5 分钟休息，每 4 个专注长休 15 分钟）由网页发起：
 任务卡点番茄按钮开始，全局悬浮坞计时，会话存进整状态（`pomoRun`）可刷新续跑；

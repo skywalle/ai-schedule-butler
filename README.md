@@ -15,7 +15,7 @@
 - **完成动态**：按时间线展示谁完成了哪件任务，以及相对到期日提前 / 逾期几天
 - **番茄钟**：25 分钟专注、5 分钟休息、每 4 个一轮长休；会话随整状态同步，刷新与换标签页可续跑；卡片内嵌与悬浮坞两种形态
 - **进度统计**：四项计数、近 7 天柱图、18 周完成热力格
-- **团队管理**：部门与员工的增删改，任务可指派到部门与员工
+- **团队管理**：部门与员工的增删改，任务可指派到部门与员工；员工可绑定群晖 SSO 用户名
 - **导出**：CSV 导出、Canvas 生成的完成海报
 - **明暗双主题**：暖白纸底 + 墨绿强调色，深色为暖黑，默认跟随系统
 - **MCP 接入**：AI 助手通过 MCP 协议直接读写待办
@@ -31,13 +31,14 @@
 | 数据库驱动 | mysql2/promise | 3 |
 | 数据库 | MariaDB（MySQL 协议） | 11 |
 | 时区处理 | luxon（锁死 Asia/Shanghai） | 3 |
+| 登录认证 | openid-client（OIDC，默认关闭） | 5 |
 | 字体 | Geist 可变字体 | — |
 
 前端是 ESM，后端按 CommonJS 编写。业务时间戳一律表示上海 wall-clock 的绝对毫秒，浏览器和服务器设成别的时区，「今天 / 逾期」也不漂。
 
 ## 快速开始
 
-前置要求：Node.js 20+，MariaDB 10.4+（或 MySQL 8）。
+前置要求：Node.js 20.6+（`.env` 自动加载依赖 `process.loadEnvFile`），MariaDB 10.4+（或 MySQL 8）。
 
 ```bash
 # 1. 创建数据库与用户（示例）
@@ -51,6 +52,7 @@ cd server && npm install && cd ..
 
 # 3. 按需配置环境变量（都有默认值，见 server/.env.example）
 cp server/.env.example server/.env
+# 启动时自动加载 server/.env，环境变量优先于文件里的同名项
 
 # 4. 构建前端
 npm run build
@@ -82,6 +84,30 @@ npm run dev:server  # 后端 Fastify，node --watch 自动重启
 | `MYSQL_PASSWORD` | `todo_day` | 应用密码 |
 | `MYSQL_DATABASE` | `ai-schedule-butler` | 库名 |
 | `MYSQL_CONNECTION_LIMIT` | `5` | 连接池上限 |
+| `AUTH_ENABLED` | `false` | 群晖 SSO 登录开关，详见下文 |
+| `OIDC_ISSUER_URL` | — | 群晖 Well-known URL（或基础地址） |
+| `OIDC_CLIENT_ID` | — | OIDC 应用 ID |
+| `OIDC_CLIENT_SECRET` | — | OIDC 应用密钥 |
+| `OIDC_REDIRECT_URI` | — | 回调地址，须与群晖填写一致 |
+| `SESSION_TTL_HOURS` | `168` | 会话有效期（小时） |
+| `AUTH_COOKIE_SECURE` | `false` | HTTPS 部署时打开 |
+
+### 群晖 SSO 登录
+
+默认不开启，应用处于无鉴权状态。打开步骤：
+
+1. 群晖安装 **SSO Server** 套件，启用其中的 **OIDC** 服务（Service 页面）。
+2. SSO Server → 应用程序 → 添加：类型选 OpenID Connect，Redirect URI 填 `https://你的应用地址/api/auth/callback`。
+3. 复制应用的 Client ID / Client Secret；Service 页面复制 Well-known URL。
+4. 服务端配好上表五个 `AUTH_*` / `OIDC_*` 变量并重启。未登录访问会被重定向到群晖登录页，授权后回到应用。
+5. 应用本身不存密码，只记群晖用户名与会话；登出访问 `/api/auth/logout`。
+
+注意：
+
+- 应用地址可以用 IP（如 `http://192.168.1.10:8787`）。此时 `AUTH_COOKIE_SECURE` 保持 `false`。HTTP 下会话 Cookie 明文传输，公网裸 IP 建议套反代上域名证书。
+- 群晖地址用 IP 时 OIDC 仍走 HTTPS（5001 端口）。Node 默认拒绝自签证书，登录会报 `self-signed certificate`。解法：给 NAS 配域名并申请证书（推荐），或导出群晖证书后设 `NODE_EXTRA_CA_CERTS=/path/to/synology.pem`。
+- 本功能只做登录门禁，所有登录用户共享同一份数据。
+- 人员管理页可把群晖 SSO 用户名绑到员工：登录用户名与员工 `ssoUser` 字段一一对应，一个用户名只能绑一个员工。
 
 ### 辅助脚本
 
@@ -99,6 +125,10 @@ node scripts/import-super-productivity.mjs <备份.json> [--dry]   # 导入 Supe
 | GET | `/api/health` | 数据库探活，返回上海时区本地时间 |
 | GET | `/api/state` | 拉取全量状态；无数据返回 `{"state": null}` |
 | PUT | `/api/state` | 整体保存状态；校验失败返回 400 与字段级错误 |
+| GET | `/api/auth/login` | 重定向到群晖登录页（AUTH_ENABLED 时才注册） |
+| GET | `/api/auth/callback` | 群晖登录回调，建立会话后跳回首页 |
+| GET | `/api/auth/logout` | 销毁会话并跳回首页 |
+| GET | `/api/auth/me` | 返回当前登录用户名，未登录 401 |
 
 前端同步策略：启动先读 localStorage 立即渲染，再从服务端拉全量覆盖；此后每次变更先落本地缓存，再防抖 500ms 推送服务端；推送失败提示并保持本地。
 
@@ -116,17 +146,22 @@ cd server && npm run mcp
 node <项目路径>/server/src/mcp/server.js
 ```
 
-工具一览：
+工具一览（16 个）：
 
 | 工具 | 说明 |
 | --- | --- |
-| `getListTodo` | 按状态、日期桶、关键字、象限、部门、员工过滤读取 |
+| `getListTodo` | 按状态、日期桶、关键字、象限、部门、员工过滤读取，支持排序与分页；结果含番茄数 |
+| `getStatTodo` | 待办总览：状态 / 日期桶 / 关键字 / 象限分布，部门员工负载，今日与本周完成数，番茄数合计 |
 | `addItemTodo` | 自然语言新增，如「明天 交周报 重要」 |
-| `setStatusTodo` | 修改状态：待完成 / 进行中 / 已完成 |
-| `patchItemTodo` | 改标题、日期、优先级、象限、关键字、备注 |
-| `setAssignTodo` | 指派到部门或员工 |
+| `addListTodo` | 批量新增：每行一条自然语言，解析规则同上 |
+| `setStatusTodo` | 修改状态：待完成 / 进行中 / 已完成；传 idList 可批量 |
+| `patchItemTodo` | 改标题、日期、象限、关键字、备注、番茄数 |
+| `setAssignTodo` | 部门 / 员工 / 执行 / 提交四路指派：不传不变、0 清除、正数设置 |
 | `removeItemTodo` | 按 id 批量删除 |
 | `getListDept` / `getListEmp` | 读取部门 / 员工列表 |
+| `addItemDept` / `renameItemDept` | 新增 / 重命名部门 |
+| `removeItemDept` | 删除部门：级联删除其员工，并清除任务上的相关指派 |
+| `addItemEmp` / `moveItemEmp` / `removeItemEmp` | 新增 / 调部门 / 删除员工，删除时清除任务上的相关指派 |
 
 ## 目录结构
 
@@ -157,7 +192,9 @@ server/                 Fastify 后端（CommonJS）
   src/common.js         toSafeInt、formatLocalDateTime（luxon，上海时区）
   src/db.js             连接池 + 幂等建表
   src/repo/state.js     loadState / upsertState
+  src/repo/session.js   登录会话（token 存 sha256 摘要）
   src/route/state.js    /api 路由 + 入参校验
+  src/route/auth.js     群晖 OIDC 登录 + 访问守卫
   src/mcp/              MCP 服务（stdio）
   src/server.js         入口，托管 dist/
 public/fonts/           Geist 字体
@@ -169,13 +206,14 @@ public/fonts/           Geist 字体
 
 ## 已知限制
 
-- **无鉴权**：当前为单工作区，任何能访问服务的人共享同一份数据。多用户需加登录态并按用户隔离数据。
+- **登录只是门禁**：未开 `AUTH_ENABLED` 时任何能访问服务的人可读写；开启后所有登录用户仍共享同一份数据，按用户隔离需要另做。
 - **整体同步的并发覆盖**：两端同时编辑时，后保存者覆盖先保存者。数据量小可接受；冲突合并需引入版本号。
 - MCP 工具调用串行执行；整状态替换模型下，MCP 写入与浏览器同时编辑存在覆盖风险。
 
 ## 路线图
 
-- [ ] 多用户与登录鉴权
+- [x] 群晖 SSO 登录门禁
+- [ ] 按用户隔离数据
 - [ ] 数据版本号与冲突合并
 - [ ] 真实截图与演示视频
 

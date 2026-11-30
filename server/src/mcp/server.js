@@ -7,10 +7,9 @@ const { z } = require('zod');
 const { loadState, upsertState } = require('../repo/state');
 const { checkState } = require('../repo/check-state');
 
-/* 自然语言解析复用前端 src/lib/todo.js，保证「明天 交周报 !」语义一致。
-   该模块是 ESM，CJS 里用动态 import 引入。
-   其模块级 TODAY 在首次 import 时定格：会话跨零点时「今天」会偏一天，
-   桶与到期文案在这里用实时日期重算，解析结果属可接受偏差。 */
+/* 日期换算与自然语言解析复用前端 src/lib/todo.js（ESM，CJS 动态 import），
+   全站时区锁死 Asia/Shanghai，业务时间戳都是上海零点毫秒。
+   缓存的模块实例只拿纯函数（midnight/fmtDate/dayTs），无跨零点问题。 */
 let libPromise = null;
 function loadTodoLib() {
   if (!libPromise) {
@@ -19,22 +18,18 @@ function loadTodoLib() {
   return libPromise;
 }
 
-/* 空库不塞随机种子：AI 写入要建立确定性的空白状态。 */
-async function blankState() {
-  const { DEFAULT_TITLES } = await loadTodoLib();
-  return {
-    items: [],
-    sort: 'manual',
-    nid: 1,
-    deptList: [],
-    empList: [],
-    titles: { quad: { ...DEFAULT_TITLES.quad }, col: { ...DEFAULT_TITLES.col } },
-  };
+/* parseInput 依赖模块级 TODAY：每次重新 import 拿新实例，
+   避免长会话跨零点后「今天/明天」解析偏移。模块很小，代价可忽略。 */
+async function parseText(raw) {
+  const lib = await import(path.resolve(__dirname, '../../../src/lib/todo.js') + '?ts=' + Date.now());
+  return lib.parseInput(raw);
 }
 
 async function loadFullState() {
   const state = await loadState();
-  return state || blankState();
+  if (state) return state;
+  const { emptyState } = await loadTodoLib();
+  return emptyState();
 }
 
 /* 写库前过与 HTTP 路由同一套校验，错误文案直接回给 AI。 */
@@ -44,17 +39,29 @@ async function saveState(state) {
   await upsertState(state);
 }
 
+function statusOfItem(item) {
+  return item.status ?? (item.done ? 2 : 0);
+}
+
 function findItem(state, id) {
   const item = state.items.find(x => x.id === id);
   if (!item) throw new Error(`待办 ${id} 不存在`);
   return item;
 }
 
-function statusOfItem(item) {
-  return item.status ?? (item.done ? 2 : 0);
+function findDept(state, deptId) {
+  const dept = (state.deptList || []).find(d => d.id === deptId);
+  if (!dept) throw new Error(`部门 ${deptId} 不存在`);
+  return dept;
 }
 
-/* 桶与到期文案用实时零点计算，不借用前端模块里定格的 TODAY。 */
+function findEmp(state, empId) {
+  const emp = (state.empList || []).find(e => e.id === empId);
+  if (!emp) throw new Error(`员工 ${empId} 不存在`);
+  return emp;
+}
+
+/* 桶与到期文案用实时零点计算，不借用任何模块级 TODAY。 */
 function bucketOfItem(item, today, lib) {
   if (statusOfItem(item) === 2) return '已完成';
   if (!item.due) return '没排期';
@@ -80,19 +87,20 @@ function shapeItem(item, today, lib) {
   return {
     id: item.id,
     t: item.t,
-    quad: item.quad || 4,
-    status: statusOfItem(item),
-    done: statusOfItem(item) === 2,
     due: item.due ? lib.fmtDate(lib.midnight(item.due)) : '',
     dueText: dueTextOf(item, today, lib),
     bucket: bucketOfItem(item, today, lib),
     tagList: item.tagList || (item.g ? [item.g] : []),
+    quad: item.quad || 4,
+    status: statusOfItem(item),
+    done: statusOfItem(item) === 2,
     deptId: item.deptId || 0,
     empId: item.empId || 0,
     execEmpId: item.execEmpId || 0,
     subEmpId: item.subEmpId || 0,
-    note: item.note || '',
     pomo: item.pomo || 0,
+    note: item.note || '',
+    at: item.at || 0,
   };
 }
 
@@ -105,20 +113,12 @@ function parseDueDate(str, lib) {
   return ts;
 }
 
-function findEmp(state, empId) {
-  const emp = (state.empList || []).find(e => e.id === empId);
-  if (!emp) throw new Error(`员工 ${empId} 不存在`);
-  return emp;
-}
-
-function findDept(state, deptId) {
-  const dept = (state.deptList || []).find(d => d.id === deptId);
-  if (!dept) throw new Error(`部门 ${deptId} 不存在`);
-  return dept;
-}
-
-function textOf(data) {
-  return { content: [{ type: 'text', text: JSON.stringify(data) }] };
+/* 文本给模型读，结构化数据给程序用：两份同源于一份数据。 */
+function resultOf(data) {
+  return {
+    content: [{ type: 'text', text: JSON.stringify(data) }],
+    structuredContent: data,
+  };
 }
 
 /* 客户端可能一次性管道发来多个请求：工具全部串行执行，
@@ -132,11 +132,14 @@ function serial(handler) {
   };
 }
 
+const READ_ONLY = { readOnlyHint: true };
+const DESTRUCTIVE = { destructiveHint: true };
+
 function buildServer() {
-  const server = new McpServer({ name: 'todo-day', version: '1.0.0' });
+  const server = new McpServer({ name: 'todo-day', version: '1.1.0' });
 
   server.registerTool('getListTodo', {
-    description: '读取待办清单，可按状态、日期桶、关键字、象限、部门、员工过滤。',
+    description: '读取待办清单，可按状态、日期桶、关键字、象限、部门、员工过滤，支持排序与分页。',
     inputSchema: {
       status: z.number().int().min(0).max(2).optional().describe('0 待完成 / 1 进行中 / 2 已完成'),
       bucket: z.enum(['逾期', '今天', '明天', '以后', '没排期', '已完成']).optional(),
@@ -145,8 +148,13 @@ function buildServer() {
       quad: z.number().int().min(1).max(4).optional(),
       deptId: z.number().int().optional(),
       empId: z.number().int().optional(),
+      execEmpId: z.number().int().optional().describe('执行员工'),
+      subEmpId: z.number().int().optional().describe('提交员工'),
+      sort: z.enum(['due', 'group']).optional().describe('due 按日期最早在前；group 按关键字'),
+      offset: z.number().int().min(0).default(0),
       limit: z.number().int().min(1).max(1000).default(100),
     },
+    annotations: READ_ONLY,
   }, serial(async (args) => {
     const lib = await loadTodoLib();
     const state = await loadFullState();
@@ -159,29 +167,39 @@ function buildServer() {
     if (args.quad) itemList = itemList.filter(i => (i.quad || 4) === args.quad);
     if (args.deptId) itemList = itemList.filter(i => i.deptId === args.deptId);
     if (args.empId) itemList = itemList.filter(i => i.empId === args.empId);
+    if (args.execEmpId) itemList = itemList.filter(i => i.execEmpId === args.execEmpId);
+    if (args.subEmpId) itemList = itemList.filter(i => i.subEmpId === args.subEmpId);
+    if (args.sort === 'due') itemList.sort((a, b) => (a.due || 9e15) - (b.due || 9e15));
+    if (args.sort === 'group') {
+      const firstTag = i => ((i.tagList && i.tagList[0]) || (i.g || ''));
+      itemList.sort((a, b) => firstTag(a).localeCompare(firstTag(b), 'zh'));
+    }
     const total = itemList.length;
-    itemList = itemList.slice(0, args.limit).map(i => shapeItem(i, today, lib));
-    return textOf({ total, itemList });
+    itemList = itemList.slice(args.offset, args.offset + args.limit)
+      .map(i => shapeItem(i, today, lib));
+    return resultOf({ total, itemList });
   }));
 
   server.registerTool('addItemTodo', {
-    description: '用自然语言新增待办，语义与网页录入一致：' +
-      '支持 今天/明天/后天/下周、M月D日、重要/紧急（四象限）、# 关键字、进行中。' +
-      '传 empId 时自动归属其部门并覆盖 deptId；只传 deptId 不指派员工。',
+    description: '用自然语言新增待办，语义与网页录入一致：支持 今天/明天/后天/下周、' +
+      'M月D日、重要/紧急（四象限）、# 关键字、进行中。传 empId 时自动归属其部门并忽略 deptId；' +
+      '只传 deptId 不指派员工。',
     inputSchema: {
       text: z.string().min(1).describe('自然语言待办文本，例如「明天 交周报 重要」'),
       due: z.string().optional().describe('显式日期 yyyy-mm-dd，覆盖解析出的日期'),
-      quad: z.number().int().min(1).max(4).optional().describe('象限 1 重要且紧急 … 4 不重要不紧急'),
+      quad: z.number().int().min(1).max(4).optional(),
       tagList: z.array(z.string()).optional().describe('覆盖解析出的关键字'),
       deptId: z.number().int().optional(),
       empId: z.number().int().optional(),
+      execEmpId: z.number().int().optional().describe('执行员工'),
+      subEmpId: z.number().int().optional().describe('提交员工'),
       note: z.string().optional(),
     },
   }, serial(async (args) => {
     const lib = await loadTodoLib();
     const state = await loadFullState();
     if (state.items.length >= 5000) throw new Error('待办数量已达上限 5000');
-    const parsed = lib.parseInput(args.text);
+    const parsed = await parseText(args.text);
     if (!parsed.t) throw new Error('解析后标题为空，请检查 text');
     const item = {
       id: state.nid,
@@ -200,32 +218,74 @@ function buildServer() {
       findDept(state, args.deptId);
       item.deptId = args.deptId;
     }
+    if (args.execEmpId) item.execEmpId = findEmp(state, args.execEmpId).id;
+    if (args.subEmpId) item.subEmpId = findEmp(state, args.subEmpId).id;
     if (args.note) item.note = args.note;
     state.nid += 1;
     state.items.unshift(item);
     await saveState(state);
-    return textOf({ added: shapeItem(item, lib.midnight(Date.now()), lib) });
+    return resultOf({ added: shapeItem(item, lib.midnight(Date.now()), lib) });
   }));
 
-  server.registerTool('setStatusTodo', {
-    description: '按 id 修改待办状态：0 待完成、1 进行中、2 已完成；完成时记录完成时间。',
+  server.registerTool('addListTodo', {
+    description: '批量新增待办：textList 每行一条自然语言，解析规则与 addItemTodo 一致。',
     inputSchema: {
-      id: z.number().int(),
-      status: z.number().int().min(0).max(2),
+      textList: z.array(z.string().min(1)).min(1).max(50),
     },
   }, serial(async (args) => {
     const lib = await loadTodoLib();
     const state = await loadFullState();
-    const item = findItem(state, args.id);
-    item.status = args.status;
-    item.done = args.status === 2;
-    item.at = args.status === 2 ? (item.at || Date.now()) : 0;
+    if (state.items.length + args.textList.length > 5000) {
+      throw new Error(`批量新增后超出上限 5000：当前 ${state.items.length} 条，拟加 ${args.textList.length} 条`);
+    }
+    const addedList = [];
+    for (let k = 0; k < args.textList.length; k++) {
+      const parsed = await parseText(args.textList[k]);
+      if (!parsed.t) throw new Error(`第 ${k + 1} 行解析后标题为空`);
+      state.items.unshift({
+        id: state.nid,
+        t: parsed.t,
+        due: parsed.due,
+        quad: parsed.q,
+        status: parsed.st,
+        done: false,
+        tagList: parsed.tagList,
+      });
+      state.nid += 1;
+      addedList.unshift(shapeItem(state.items[0], lib.midnight(Date.now()), lib));
+    }
     await saveState(state);
-    return textOf({ updated: shapeItem(item, lib.midnight(Date.now()), lib) });
+    return resultOf({ addedCount: addedList.length, addedList });
+  }));
+
+  server.registerTool('setStatusTodo', {
+    description: '修改待办状态：0 待完成、1 进行中、2 已完成；完成时记录完成时间。传 id 改一条，传 idList 批量改。',
+    inputSchema: {
+      id: z.number().int().optional(),
+      idList: z.array(z.number().int()).min(1).max(500).optional(),
+      status: z.number().int().min(0).max(2),
+    },
+  }, serial(async (args) => {
+    if ((args.id === undefined) === (args.idList === undefined)) {
+      throw new Error('id 与 idList 必须且只能传一个');
+    }
+    const lib = await loadTodoLib();
+    const state = await loadFullState();
+    const targetList = args.idList || [args.id];
+    const updatedList = [];
+    for (const id of targetList) {
+      const item = findItem(state, id);
+      item.status = args.status;
+      item.done = args.status === 2;
+      item.at = args.status === 2 ? (item.at || Date.now()) : 0;
+      updatedList.push(shapeItem(item, lib.midnight(Date.now()), lib));
+    }
+    await saveState(state);
+    return resultOf({ updatedCount: updatedList.length, updatedList });
   }));
 
   server.registerTool('patchItemTodo', {
-    description: '按 id 修改标题、日期、象限、关键字、备注、执行员工、提交员工；未传字段保持不变；due 传空字符串清除日期；execEmpId/subEmpId 传 0 清除。',
+    description: '按 id 修改标题、日期、象限、关键字、备注、番茄数；未传字段保持不变；due 传空字符串清除日期。',
     inputSchema: {
       id: z.number().int(),
       t: z.string().min(1).optional(),
@@ -233,8 +293,7 @@ function buildServer() {
       quad: z.number().int().min(1).max(4).optional(),
       tagList: z.array(z.string()).optional(),
       note: z.string().optional(),
-      execEmpId: z.number().int().min(0).optional().describe('执行员工 id，0 表示清除'),
-      subEmpId: z.number().int().min(0).optional().describe('提交员工 id，0 表示清除'),
+      pomo: z.number().int().min(0).optional().describe('已完成番茄数'),
     },
   }, serial(async (args) => {
     const lib = await loadTodoLib();
@@ -245,43 +304,46 @@ function buildServer() {
     if (args.quad !== undefined) item.quad = args.quad;
     if (args.tagList !== undefined) item.tagList = args.tagList;
     if (args.note !== undefined) item.note = args.note;
-    if (args.execEmpId !== undefined) {
-      if (args.execEmpId) item.execEmpId = findEmp(state, args.execEmpId).id;
-      else delete item.execEmpId;
-    }
-    if (args.subEmpId !== undefined) {
-      if (args.subEmpId) item.subEmpId = findEmp(state, args.subEmpId).id;
-      else delete item.subEmpId;
-    }
+    if (args.pomo !== undefined) item.pomo = args.pomo;
     await saveState(state);
-    return textOf({ updated: shapeItem(item, lib.midnight(Date.now()), lib) });
+    return resultOf({ updated: shapeItem(item, lib.midnight(Date.now()), lib) });
   }));
 
   server.registerTool('setAssignTodo', {
-    description: '按 id 设置或清除指派：传 empId 自动归属其部门；只传 deptId 清除员工；都不传清除指派。',
+    description: '按 id 设置或清除指派。每个字段：不传=不变，0=清除，正数=设置。' +
+      'empId 设置时自动归属其部门并忽略 deptId；只设置 deptId 会清除原员工。',
     inputSchema: {
       id: z.number().int(),
       deptId: z.number().int().optional(),
       empId: z.number().int().optional(),
+      execEmpId: z.number().int().optional().describe('执行员工'),
+      subEmpId: z.number().int().optional().describe('提交员工'),
     },
   }, serial(async (args) => {
     const lib = await loadTodoLib();
     const state = await loadFullState();
     const item = findItem(state, args.id);
-    if (args.empId) {
+    const empChosen = args.empId !== undefined && args.empId !== 0;
+    if (empChosen) {
       const emp = findEmp(state, args.empId);
       item.empId = emp.id;
       item.deptId = emp.deptId;
-    } else if (args.deptId) {
+    } else if (args.empId === 0) {
+      delete item.empId;
+    }
+    if (!empChosen && args.deptId) {
       findDept(state, args.deptId);
       item.deptId = args.deptId;
       delete item.empId;
-    } else {
+    } else if (!empChosen && args.deptId === 0) {
       delete item.deptId;
-      delete item.empId;
     }
+    if (args.execEmpId) item.execEmpId = findEmp(state, args.execEmpId).id;
+    else if (args.execEmpId === 0) delete item.execEmpId;
+    if (args.subEmpId) item.subEmpId = findEmp(state, args.subEmpId).id;
+    else if (args.subEmpId === 0) delete item.subEmpId;
     await saveState(state);
-    return textOf({ updated: shapeItem(item, lib.midnight(Date.now()), lib) });
+    return resultOf({ updated: shapeItem(item, lib.midnight(Date.now()), lib) });
   }));
 
   server.registerTool('removeItemTodo', {
@@ -289,6 +351,7 @@ function buildServer() {
     inputSchema: {
       idList: z.array(z.number().int()).min(1).max(500),
     },
+    annotations: DESTRUCTIVE,
   }, serial(async (args) => {
     const state = await loadFullState();
     const idSet = new Set(args.idList);
@@ -297,29 +360,207 @@ function buildServer() {
     const removedCount = beforeCount - state.items.length;
     if (!removedCount) throw new Error(`没有匹配的待办 id: ${args.idList.join(', ')}`);
     await saveState(state);
-    return textOf({ removedCount });
+    return resultOf({ removedCount });
+  }));
+
+  server.registerTool('getStatTodo', {
+    description: '待办总览：状态/日期桶/关键字/象限分布，部门员工负载，今日与本周完成数，番茄数合计。',
+    inputSchema: {},
+    annotations: READ_ONLY,
+  }, serial(async () => {
+    const lib = await loadTodoLib();
+    const state = await loadFullState();
+    const today = lib.midnight(Date.now());
+    const weekStart = today - ((lib.wdOf(today) + 6) % 7) * lib.DAY;
+    const itemList = state.items;
+    const isOpen = i => statusOfItem(i) !== 2;
+
+    const bucketMap = {};
+    for (const i of itemList) {
+      const b = bucketOfItem(i, today, lib);
+      bucketMap[b] = (bucketMap[b] || 0) + 1;
+    }
+    const tagMap = {};
+    for (const i of itemList) {
+      for (const tag of (i.tagList || (i.g ? [i.g] : []))) {
+        if (!tagMap[tag]) tagMap[tag] = { total: 0, open: 0 };
+        tagMap[tag].total += 1;
+        if (isOpen(i)) tagMap[tag].open += 1;
+      }
+    }
+    const quadMap = {};
+    for (const i of itemList) {
+      if (!isOpen(i)) continue;
+      const q = i.quad || 4;
+      quadMap[q] = (quadMap[q] || 0) + 1;
+    }
+    const deptOfItem = i => {
+      if (i.empId) {
+        const emp = (state.empList || []).find(e => e.id === i.empId);
+        if (emp) return emp.deptId;
+      }
+      return i.deptId || 0;
+    };
+    const deptStatList = (state.deptList || []).map(d => {
+      const list = itemList.filter(i => deptOfItem(i) === d.id);
+      return {
+        id: d.id, n: d.n,
+        total: list.length,
+        open: list.filter(isOpen).length,
+        done: list.filter(i => statusOfItem(i) === 2).length,
+      };
+    });
+    const empStatList = (state.empList || []).map(e => ({
+      id: e.id, n: e.n, deptId: e.deptId,
+      assign: itemList.filter(i => i.empId === e.id && isOpen(i)).length,
+      exec: itemList.filter(i => i.execEmpId === e.id && isOpen(i)).length,
+      sub: itemList.filter(i => i.subEmpId === e.id && isOpen(i)).length,
+    }));
+    const doneCount = itemList.filter(i => statusOfItem(i) === 2).length;
+    return resultOf({
+      total: itemList.length,
+      openCount: itemList.filter(isOpen).length,
+      doingCount: itemList.filter(i => statusOfItem(i) === 1).length,
+      doneCount,
+      overdueCount: itemList.filter(i => isOpen(i) && i.due && lib.midnight(i.due) < today).length,
+      doneTodayCount: itemList.filter(i => i.at && i.at >= today).length,
+      doneWeekCount: itemList.filter(i => i.at && i.at >= weekStart).length,
+      pomoCount: itemList.reduce((sum, i) => sum + (i.pomo || 0), 0),
+      bucketMap, tagMap, quadMap, deptStatList, empStatList,
+    });
   }));
 
   server.registerTool('getListDept', {
     description: '读取部门列表。',
     inputSchema: {},
+    annotations: READ_ONLY,
   }, serial(async () => {
     const state = await loadFullState();
-    return textOf({ deptList: state.deptList || [] });
+    return resultOf({ deptList: state.deptList || [] });
   }));
 
   server.registerTool('getListEmp', {
     description: '读取员工列表，含所属部门 id。',
     inputSchema: {},
+    annotations: READ_ONLY,
   }, serial(async () => {
     const state = await loadFullState();
-    return textOf({ empList: state.empList || [] });
+    return resultOf({ empList: state.empList || [] });
+  }));
+
+  server.registerTool('addItemDept', {
+    description: '新增部门。',
+    inputSchema: {
+      n: z.string().min(1).describe('部门名称'),
+    },
+  }, serial(async (args) => {
+    const state = await loadFullState();
+    if ((state.deptList || []).length >= 500) throw new Error('部门数量已达上限 500');
+    const dept = { id: state.nid, n: args.n.trim() };
+    state.nid += 1;
+    state.deptList = [...(state.deptList || []), dept];
+    await saveState(state);
+    return resultOf({ added: dept });
+  }));
+
+  server.registerTool('renameItemDept', {
+    description: '按 id 重命名部门。',
+    inputSchema: {
+      id: z.number().int(),
+      n: z.string().min(1),
+    },
+  }, serial(async (args) => {
+    const state = await loadFullState();
+    const dept = findDept(state, args.id);
+    dept.n = args.n.trim();
+    await saveState(state);
+    return resultOf({ updated: dept });
+  }));
+
+  server.registerTool('removeItemDept', {
+    description: '按 id 删除部门：级联删除其员工，并清除任务上的相关指派。',
+    inputSchema: {
+      id: z.number().int(),
+    },
+    annotations: DESTRUCTIVE,
+  }, serial(async (args) => {
+    const state = await loadFullState();
+    const dept = findDept(state, args.id);
+    const deadEmpSet = new Set((state.empList || []).filter(e => e.deptId === dept.id).map(e => e.id));
+    state.deptList = (state.deptList || []).filter(d => d.id !== dept.id);
+    state.empList = (state.empList || []).filter(e => e.deptId !== dept.id);
+    state.items = state.items.map(i => (i.deptId === dept.id || (i.empId != null && deadEmpSet.has(i.empId)))
+      ? {
+          ...i, deptId: undefined, empId: undefined,
+          execEmpId: i.execEmpId != null && deadEmpSet.has(i.execEmpId) ? undefined : i.execEmpId,
+          subEmpId: i.subEmpId != null && deadEmpSet.has(i.subEmpId) ? undefined : i.subEmpId,
+        } : i);
+    await saveState(state);
+    return resultOf({ removedDept: dept, removedEmpCount: deadEmpSet.size });
+  }));
+
+  server.registerTool('addItemEmp', {
+    description: '新增员工，必须归属一个已存在的部门。',
+    inputSchema: {
+      n: z.string().min(1).describe('员工姓名'),
+      deptId: z.number().int(),
+    },
+  }, serial(async (args) => {
+    const state = await loadFullState();
+    if ((state.empList || []).length >= 2000) throw new Error('员工数量已达上限 2000');
+    const dept = findDept(state, args.deptId);
+    const emp = { id: state.nid, n: args.n.trim(), deptId: dept.id };
+    state.nid += 1;
+    state.empList = [...(state.empList || []), emp];
+    await saveState(state);
+    return resultOf({ added: emp });
+  }));
+
+  server.registerTool('moveItemEmp', {
+    description: '按 id 把员工调到另一个已存在的部门。',
+    inputSchema: {
+      id: z.number().int(),
+      deptId: z.number().int(),
+    },
+  }, serial(async (args) => {
+    const state = await loadFullState();
+    const emp = findEmp(state, args.id);
+    emp.deptId = findDept(state, args.deptId).id;
+    await saveState(state);
+    return resultOf({ updated: emp });
+  }));
+
+  server.registerTool('removeItemEmp', {
+    description: '按 id 删除员工：清除其任务上的员工/执行/提交指派。',
+    inputSchema: {
+      id: z.number().int(),
+    },
+    annotations: DESTRUCTIVE,
+  }, serial(async (args) => {
+    const state = await loadFullState();
+    const emp = findEmp(state, args.id);
+    state.empList = (state.empList || []).filter(e => e.id !== emp.id);
+    state.items = state.items.map(i =>
+      (i.empId === emp.id || i.execEmpId === emp.id || i.subEmpId === emp.id)
+        ? {
+            ...i,
+            empId: i.empId === emp.id ? undefined : i.empId,
+            execEmpId: i.execEmpId === emp.id ? undefined : i.execEmpId,
+            subEmpId: i.subEmpId === emp.id ? undefined : i.subEmpId,
+          } : i);
+    await saveState(state);
+    return resultOf({ removedEmp: emp });
   }));
 
   return server;
 }
 
 async function main() {
+  /* MCP 可能先于 HTTP 服务启动：建表与迁移都幂等，各自兜住。 */
+  const { initSchema } = require('../db');
+  const { migrateLegacyDeptEmp } = require('../repo/state');
+  await initSchema();
+  await migrateLegacyDeptEmp();
   const server = buildServer();
   await server.connect(new StdioServerTransport());
   /* stdio 传输独占 stdout，一切诊断只能走 stderr。 */

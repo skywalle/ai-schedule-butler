@@ -41,6 +41,8 @@ export interface Emp {
   id: number
   n: string
   deptId: number
+  /** 绑定的群晖 SSO 用户名：登录人 → 员工的识别依据。 */
+  ssoUser?: string
 }
 
 export interface State {

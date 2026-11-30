@@ -12,6 +12,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       signal: ctrl.signal,
       headers: { 'Content-Type': 'application/json', ...init?.headers },
     })
+    if (res.status === 401 && !path.startsWith('/auth/')) {
+      /* 会话失效：跳群晖登录页，授权成功后会跳回本应用。 */
+      location.href = '/api/auth/login'
+      throw new Error('登录已失效')
+    }
     if (!res.ok) throw new Error('接口返回 ' + res.status)
     return await res.json() as T
   } catch (e) {
@@ -19,6 +24,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error('同步失败 ' + path + '：' + why)
   } finally {
     clearTimeout(timer)
+  }
+}
+
+/* 登录身份：未开认证（404）、会话失效（401）、网络错误都返回 null，
+   调用方隐藏账户区即可，不打扰主流程。 */
+export async function getMe(): Promise<{ username: string } | null> {
+  try {
+    const res = await fetch(BASE + '/auth/me')
+    if (!res.ok) return null
+    return await res.json() as { username: string }
+  } catch {
+    return null
   }
 }
 

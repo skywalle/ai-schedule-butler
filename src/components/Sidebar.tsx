@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react'
 import Kit from '../lib/kit.js'
+import { getMe } from '../lib/api'
 import { TODAY, midnight, statusOf, tagListOf } from '../lib/todo.js'
 import type { Item } from '../lib/types'
 
@@ -12,6 +14,7 @@ const ICO = {
   team: <svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3 2.8-4.5 5.5-4.5s4.9 1.5 5.5 4.5M16 5.2a3 3 0 1 1 0 5.8M17.6 14.8c2 .4 3.1 1.8 3.4 4.2"/></svg>,
   check: <svg viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></svg>,
   moon: <svg viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg>,
+  user: <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c.9-3.6 3.9-5.5 7.5-5.5s6.6 1.9 7.5 5.5"/></svg>,
 }
 const NAV = [
   { id: 'feed', n: '动态' },
@@ -38,6 +41,10 @@ export default function Sidebar({ items, view, tag, onNav, onTag, themeHost }: {
   onTag: (g: string) => void
   themeHost: React.RefObject<HTMLDivElement | null>
 }) {
+  const [user, setUser] = useState('')
+  useEffect(() => {
+    getMe().then(info => { if (info) setUser(info.username) })
+  }, [])
   const open = items.filter(i => statusOf(i) !== 2).length
   /* 「规划」角标：逾期且未完成的数量，是规划页左列的压力指标。 */
   const todayOpen = items.filter(i => statusOf(i) !== 2 && i.due && midnight(i.due) < TODAY).length
@@ -88,7 +95,18 @@ export default function Sidebar({ items, view, tag, onNav, onTag, themeHost }: {
         ))}
       </div>
 
-      <div className="sidefoot" ref={themeHost} />
+      <div className="sidefoot" ref={themeHost}>
+        {user ? (
+          <div className="sideuser">
+            <span className="uava">{ICO.user}</span>
+            <span className="uname" title={user}>{user}</span>
+            <a className="ulogout" href="/api/auth/logout"
+               onClick={e => { if (!window.confirm('退出登录？')) e.preventDefault() }}>
+              退出
+            </a>
+          </div>
+        ) : null}
+      </div>
     </aside>
   )
 }

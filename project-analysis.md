@@ -17,6 +17,7 @@ AI日程大管家是一个中文单页待办事项应用。它把任务管理拆
 | 数据库驱动 | mysql2/promise | 3.x |
 | 数据库 | MariaDB（MySQL 协议） | 11.8 |
 | 时区处理 | luxon（锁死 Asia/Shanghai） | 3.x |
+| 登录认证 | openid-client（OIDC，默认关闭） | 5.x |
 | 字体 | Geist 可变字体（正文 + 等宽） | — |
 
 前端是 ESM，后端按项目约定用 CommonJS。业务时间戳一律表示上海 wall-clock 的绝对毫秒，换算工具集中在 `src/lib/todo.js`（`dayTs` / `shYmd` / `wdOf` / `fmtDate`）。
@@ -51,7 +52,9 @@ server/                 Fastify 后端
   src/db.js             连接池 + 幂等建表
   src/repo/state.js     loadState / upsertState
   src/repo/check-state.js  State 入参校验
+  src/repo/session.js   登录会话（token 存 sha256 摘要）
   src/route/state.js    /api 路由 + 入参校验
+  src/route/auth.js     群晖 OIDC 登录 + 访问守卫
   src/mcp/              MCP 服务（stdio）
   src/server.js         入口，托管 dist/
 public/fonts/           Geist 字体
@@ -80,7 +83,11 @@ Item（单条任务）：
 
 PomoRun（全局唯一番茄钟会话）：itemId、kind（focus / break）、endAt（未暂停时的截止时刻）、leftMs（暂停时的剩余）、cycle（本链条已完成的专注数，每 4 个一次长休）、paused。
 
+Dept / Emp（团队）：`deptList` 部门、`empList` 员工；员工可带 `ssoUser` 绑定群晖 SSO 用户名（一个用户名只绑一个员工）。
+
 State（全站状态）：`items` 数组 + `sort` 排序方式 + `nid` 下一个 id + `deptList` / `empList` + `pomoRun` + `titles` 自定义象限与列名。
+
+数据库还有一张 `session` 表存登录会话：token（sha256 摘要）、username、expire_at。
 
 ## 5. 后端设计
 
@@ -91,6 +98,8 @@ State（全站状态）：`items` 数组 + `sort` 排序方式 + `nid` 下一个
 - **db.js**：mysql2 连接池是模块级单例。`initSchema()` 幂等建表，库被清空也能自愈。
 - **repo/state.js**：单行 JSON 存全量 State（id 固定 1）。`INSERT ... ON DUPLICATE KEY UPDATE` 单语句原子完成，并发保存不会互相覆盖出脏行。
 - **repo/check-state.js**：State 入参校验，错误文案带字段下标（如 `state.items[0].t 为空`），前端与 MCP 共用。
+- **repo/session.js**：登录会话。浏览器持原始 token，库里只存 sha256 摘要，泄库不泄会话；默认有效期 168 小时。
+- **route/auth.js**：群晖 OIDC 登录。`/api/auth/login` 重定向到 SSO 登录页，`callback` 建会话种 Cookie，`logout` 销毁，`me` 返回当前用户。登录事务的临时态（state → nonce/PKCE）只放内存，进程重启只让登录到一半的人重试一次。`AUTH_ENABLED=true` 时挂 onRequest 守卫：未登录访问 `/api/*` 一律拦到登录页。OIDC client 进程内缓存，discover 每进程只做一次。
 - **route/state.js**：`/api` 路由，校验失败返回 400 与字段级错误；错误一律带上下文抛出，不静默吞错。
 - **server.js**：数据库不可用就拒绝启动——持久化是核心能力，静默降级等于丢数据。检测到 `dist/` 存在时用 @fastify/static 托管，单进程同时供页面与 API。
 
@@ -101,8 +110,12 @@ State（全站状态）：`items` 数组 + `sort` 排序方式 + `nid` 下一个
 | GET | /api/health | 数据库探活，返回上海时区本地时间 |
 | GET | /api/state | 拉取全量状态；无数据返回 `{"state": null}` |
 | PUT | /api/state | 整体保存状态；校验失败返回 400 与字段级错误 |
+| GET | /api/auth/login | 重定向到群晖登录页（AUTH_ENABLED 时才注册） |
+| GET | /api/auth/callback | 群晖登录回调，建立会话后跳回首页 |
+| GET | /api/auth/logout | 销毁会话并跳回首页 |
+| GET | /api/auth/me | 返回当前登录用户名，未登录 401 |
 
-前端同步策略：启动先读 localStorage 立即渲染，再从服务端拉全量覆盖；此后每次变更先落本地缓存，再防抖 500ms 推送服务端；推送失败 toast 提示并保持本地。番茄钟会话按 endAt 重算剩余：整状态可能是几分钟前同步过来的。
+前端同步策略：启动先读 localStorage 立即渲染，再从服务端拉全量覆盖；此后每次变更先落本地缓存，再防抖 500ms 推送服务端；推送失败 toast 提示并保持本地。接口返回 401 时前端自动跳 `/api/auth/login` 重新登录；侧边栏底部显示登录用户名与退出入口。番茄钟会话按 endAt 重算剩余：整状态可能是几分钟前同步过来的。
 
 ## 7. 前端架构
 
@@ -144,6 +157,13 @@ State（全站状态）：`items` 数组 + `sort` 排序方式 + `nid` 下一个
 | MYSQL_PASSWORD | todo_day | 应用密码 |
 | MYSQL_DATABASE | ai-schedule-butler | 库名 |
 | MYSQL_CONNECTION_LIMIT | 5 | 连接池上限 |
+| AUTH_ENABLED | false | 群晖 SSO 登录开关；打开后 OIDC 四项必填，缺了启动即抛错 |
+| OIDC_ISSUER_URL | — | 群晖 Well-known URL（或基础地址） |
+| OIDC_CLIENT_ID | — | OIDC 应用 ID |
+| OIDC_CLIENT_SECRET | — | OIDC 应用密钥 |
+| OIDC_REDIRECT_URI | — | 回调地址，须与群晖填写一致 |
+| SESSION_TTL_HOURS | 168 | 会话有效期（小时） |
+| AUTH_COOKIE_SECURE | false | HTTPS 部署时打开（Secure Cookie 只在 HTTPS 下能写入） |
 
 首次部署：
 
@@ -162,7 +182,7 @@ State（全站状态）：`items` 数组 + `sort` 排序方式 + `nid` 下一个
 
 ## 9. 已知限制与遗留问题
 
-- **无鉴权**：v1 为单工作区，任何能访问服务的人共享同一份数据。多用户需加登录态并按用户隔离 `todo_state` 行。
+- **登录只是门禁**：未开 `AUTH_ENABLED` 时任何能访问服务的人可读写；开启后所有登录用户仍共享同一份数据，按用户隔离需要另做。
 - **整体同步的并发覆盖**：两端同时编辑时，后保存者覆盖先保存者。数据量小可接受；冲突合并需引入版本号。
 - **首屏拉取竞态**：服务端全量到达前用户在本地做了编辑，会被覆盖。概率极低，暂未处理。
 - **遗留组件**：`Calendar.tsx`、`Recap.tsx`、`Stats.tsx`、`Today.tsx` 未被 `App.tsx` 引用，是旧版残留，可清理。

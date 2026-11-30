@@ -2,28 +2,108 @@
 
 const { getPool } = require('../db');
 
-/* 全站只有一行状态（id 固定 1）：与前端整体替换的同步模型一一对应。 */
+/* 全站只有一份状态（id 固定 1）：items/sort/nid/titles/pomoRun 存 payload，
+   部门与员工存独立表；读时拼装成前端整包模型，写时拆分落库，对外语义不变。 */
 const STATE_ID = 1;
 
-async function loadState() {
-  const [rows] = await getPool().query(
-    'SELECT payload FROM todo_state WHERE id = ?',
-    [STATE_ID]
-  );
-  if (!rows.length) return null;
-  const payload = rows[0].payload;
+/* mysql2 对 JSON 列多数驱动版本已返回对象，字符串兜底解析。 */
+function parsePayload(payload) {
   return typeof payload === 'string' ? JSON.parse(payload) : payload;
 }
 
-/* upsert 单条语句原子完成：并发保存不会互相覆盖出脏行。 */
-async function upsertState(state) {
-  const payload = JSON.stringify(state);
-  await getPool().query(
-    'INSERT INTO todo_state (id, payload) VALUES (?, ?) ' +
-    'ON DUPLICATE KEY UPDATE payload = VALUES(payload)',
-    [STATE_ID, payload]
+async function loadState() {
+  const pool = getPool();
+  const [rows] = await pool.query(
+    'SELECT payload FROM todo_state WHERE id = ?',
+    [STATE_ID]
   );
+  const [deptRes, empRes] = await Promise.all([
+    pool.query('SELECT id, n FROM dept ORDER BY id'),
+    pool.query('SELECT id, n, dept_id, sso_user FROM emp ORDER BY id'),
+  ]);
+  const payload = rows.length ? parsePayload(rows[0].payload) : null;
+  /* 老库可能还没迁：两表皆空时兜底读 payload 内嵌列表，任一写操作都会完成迁移。 */
+  const deptList = deptRes[0].length
+    ? deptRes[0].map(r => ({ id: r.id, n: r.n }))
+    : (payload && payload.deptList) || [];
+  const empList = empRes[0].length
+    ? empRes[0].map(r => ({ id: r.id, n: r.n, deptId: r.dept_id, ssoUser: r.sso_user || undefined }))
+    : (payload && payload.empList) || [];
+  if (!payload) return null;
+  const rest = { ...payload };
+  delete rest.deptList;
+  delete rest.empList;
+  return { ...rest, deptList, empList };
+}
+
+/* 整包替换语义与前端一一对应。payload 行先写拿住行锁，再整表替换部门员工，
+   单事务提交：并发写仍等价于单行的后写覆盖先写。 */
+async function upsertState(state) {
+  const pool = getPool();
+  const { deptList, empList, ...rest } = state;
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    await conn.query(
+      'INSERT INTO todo_state (id, payload) VALUES (?, ?) ' +
+      'ON DUPLICATE KEY UPDATE payload = VALUES(payload)',
+      [STATE_ID, JSON.stringify(rest)]
+    );
+    await conn.query('DELETE FROM emp');
+    await conn.query('DELETE FROM dept');
+    if (deptList && deptList.length) {
+      await conn.query('INSERT INTO dept (id, n) VALUES ?',
+        [deptList.map(d => [d.id, d.n])]);
+    }
+    if (empList && empList.length) {
+      await conn.query('INSERT INTO emp (id, n, dept_id, sso_user) VALUES ?',
+        [empList.map(e => [e.id, e.n, e.deptId, e.ssoUser || null])]);
+    }
+    await conn.commit();
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
   return state;
 }
 
-module.exports = { loadState, upsertState };
+/* 老库把部门员工内嵌在 payload：两表皆空且 payload 带列表时搬一次，幂等。 */
+async function migrateLegacyDeptEmp() {
+  const pool = getPool();
+  const [dRows] = await pool.query('SELECT COUNT(*) AS c FROM dept');
+  const [eRows] = await pool.query('SELECT COUNT(*) AS c FROM emp');
+  if (dRows[0].c > 0 || eRows[0].c > 0) return;
+  const [rows] = await pool.query('SELECT payload FROM todo_state WHERE id = ?', [STATE_ID]);
+  if (!rows.length) return;
+  const payload = parsePayload(rows[0].payload);
+  const deptList = payload.deptList || [];
+  const empList = payload.empList || [];
+  if (!deptList.length && !empList.length) return;
+  const rest = { ...payload };
+  delete rest.deptList;
+  delete rest.empList;
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    if (deptList.length) {
+      await conn.query('INSERT INTO dept (id, n) VALUES ?',
+        [deptList.map(d => [d.id, d.n])]);
+    }
+    if (empList.length) {
+      await conn.query('INSERT INTO emp (id, n, dept_id, sso_user) VALUES ?',
+        [empList.map(e => [e.id, e.n, e.deptId, e.ssoUser || null])]);
+    }
+    await conn.query('UPDATE todo_state SET payload = ? WHERE id = ?',
+      [JSON.stringify(rest), STATE_ID]);
+    await conn.commit();
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
+module.exports = { loadState, upsertState, migrateLegacyDeptEmp };

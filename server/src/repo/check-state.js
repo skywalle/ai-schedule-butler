@@ -1,6 +1,13 @@
 'use strict';
 
 /* 整状态校验：HTTP 路由与 MCP 工具共用，写库前必须过同一套规则。 */
+
+/* SSO 用户名绑定上限：群晖用户名不会超过这个长度，超出基本是脏数据。 */
+const SSO_USER_MAX_LEN = 128;
+
+/* 部门与员工名称列上限：VARCHAR(255)，先校验给 400，别让 MySQL 报错变 500。 */
+const NAME_MAX_LEN = 255;
+
 function checkState(state) {
   if (!state || typeof state !== 'object' || Array.isArray(state)) {
     return 'state 缺失或不是对象';
@@ -57,6 +64,7 @@ function checkDeptList(deptList, deptIds) {
     const d = deptList[i];
     if (!d || typeof d !== 'object') return `state.deptList[${i}] 不是对象`;
     if (typeof d.n !== 'string' || !d.n.trim()) return `state.deptList[${i}].n 为空`;
+    if (d.n.length > NAME_MAX_LEN) return `state.deptList[${i}].n 超出上限 ${NAME_MAX_LEN}`;
     if (!Number.isSafeInteger(d.id)) return `state.deptList[${i}].id 不是安全整数`;
     if (deptIds.has(d.id)) return `state.deptList[${i}].id 重复`;
     deptIds.add(d.id);
@@ -68,12 +76,26 @@ function checkEmpList(empList, deptIds, empIds) {
   if (empList === undefined) return null;
   if (!Array.isArray(empList)) return 'state.empList 必须是数组';
   if (empList.length > 2000) return 'state.empList 超出上限 2000';
+  /* 绑定用于"登录人 → 员工"识别：一个 SSO 用户名只能绑一个员工。 */
+  const ssoUserSet = new Set();
   for (let i = 0; i < empList.length; i++) {
     const e = empList[i];
     if (!e || typeof e !== 'object') return `state.empList[${i}] 不是对象`;
     if (typeof e.n !== 'string' || !e.n.trim()) return `state.empList[${i}].n 为空`;
+    if (e.n.length > NAME_MAX_LEN) return `state.empList[${i}].n 超出上限 ${NAME_MAX_LEN}`;
     if (!Number.isSafeInteger(e.id)) return `state.empList[${i}].id 不是安全整数`;
     if (!deptIds.has(e.deptId)) return `state.empList[${i}].deptId 指向不存在的部门`;
+    if (e.ssoUser !== undefined) {
+      if (typeof e.ssoUser !== 'string' || !e.ssoUser.trim()) {
+        return `state.empList[${i}].ssoUser 为空`;
+      }
+      const ssoUser = e.ssoUser.trim();
+      if (ssoUser.length > SSO_USER_MAX_LEN) {
+        return `state.empList[${i}].ssoUser 超出上限 ${SSO_USER_MAX_LEN}`;
+      }
+      if (ssoUserSet.has(ssoUser)) return `state.empList[${i}].ssoUser 重复`;
+      ssoUserSet.add(ssoUser);
+    }
     if (empIds.has(e.id)) return `state.empList[${i}].id 重复`;
     empIds.add(e.id);
   }

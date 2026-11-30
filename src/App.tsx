@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Kit from './lib/kit.js'
 import Tool from './lib/tool.js'
 import { editItem, newItem } from './lib/edit.js'
-import { SORTS, TODAY, DAY, dueText, emptyState, fmtDate, midnight, statusOf, tagListOf, visible } from './lib/todo.js'
+import { SORTS, TODAY, DAY, dueText, emptyState, fmtDate, midnight, parseInput, statusOf, tagListOf, visible } from './lib/todo.js'
 import { getBreakMin, makeBreakRun, makeFocusRun, nextFocusRun, reviveRun } from './lib/pomo.js'
 import { getState, putState } from './lib/api'
 import type { Item, State } from './lib/types'
@@ -148,6 +148,21 @@ export default function App() {
       }))
       Tool.sound.pop(); Tool.haptic(10)
     }, { deptList, empList, allTagList })
+  }
+
+  /* 快速新增：动态页输入条回车即添加，不弹面板。
+     解析字段映射与 MCP addItemTodo 一致：status 0/1、done false、插到最前。 */
+  const quickAdd = (text: string) => {
+    const parsed = parseInput(text)
+    if (!parsed.t) { Kit.toast('只识别到标记，没写要做什么'); return }
+    patch(s => ({
+      ...s,
+      items: [{ id: s.nid, t: parsed.t, due: parsed.due, quad: parsed.q,
+                status: parsed.st, done: false, at: 0, tagList: parsed.tagList } as Item, ...s.items],
+      nid: s.nid + 1,
+    }))
+    Tool.sound.pop(); Tool.haptic(10)
+    Kit.toast('已添加')
   }
 
   const setStatus = (id: number, sv: number) => patch(s => ({
@@ -395,7 +410,7 @@ export default function App() {
                       })
                     }} />}
 
-          {view === 'feed' && <Feed items={scoped} deptList={deptList} empList={empList} empMap={empMap} deptMap={deptMap} onEdit={edit} />}
+          {view === 'feed' && <Feed items={scoped} deptList={deptList} empList={empList} empMap={empMap} deptMap={deptMap} onEdit={edit} onAdd={quickAdd} />}
 
           {view === 'team' && <Team items={st.items} deptList={deptList} empList={empList} onPatch={patch} />}
         </div>
