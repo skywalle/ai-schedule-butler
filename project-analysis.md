@@ -199,6 +199,7 @@ State（全站状态）：`items` 数组 + `sort` 排序方式 + `nid` 下一个
 
 - `npm run dev`：前端 Vite，监听 0.0.0.0:5173，改代码即时热更新；`/api` 自动代理到 8787
 - `npm run dev:server`：后端 Fastify，`node --watch` 改代码自动重启
+- `cd server && npm test`：后端用例（node:test）
 - 局域网其他设备经 `http://<本机IP>:5173` 直接访问
 
 辅助脚本：`npm run holiday` 每年跑一次更新放假数据；`import-super-productivity.mjs` 一次性导入 Super Productivity 备份的收件箱任务。

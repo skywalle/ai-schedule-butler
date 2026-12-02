@@ -71,6 +71,7 @@ npm run server
 ```bash
 npm run dev         # 前端 Vite，监听 0.0.0.0:5173，/api 自动代理到 8787
 npm run dev:server  # 后端 Fastify，node --watch 自动重启
+cd server && npm test  # 后端用例（node:test）
 ```
 
 局域网其他设备经 `http://<本机IP>:5173` 直接访问。
