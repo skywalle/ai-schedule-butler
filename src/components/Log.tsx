@@ -22,6 +22,8 @@ const ACTION_TEXT: Record<string, string> = {
   'mcp-status': '改状态',
   'mcp-assign': '改指派',
   'mcp-delete': '删除',
+  'mcp-reply': '回复',
+  'mcp-bind': '绑定员工',
 }
 const CHIP_LIST = [
   { k: '', n: '全部' },
@@ -54,7 +56,10 @@ function detailText(log: OpLog): string {
     case 'pomo':
       return d.pomo ? '累计 ' + d.pomo + ' 个番茄' : ''
     case 'reply':
+    case 'mcp-reply':
       return d.text ? '“' + String(d.text).slice(0, 30) + '”' : ''
+    case 'mcp-bind':
+      return d.ssoUser ? '绑定 ' + String(d.ssoUser) : '解除绑定'
     case 'edit':
     case 'mcp-patch':
     case 'assign':

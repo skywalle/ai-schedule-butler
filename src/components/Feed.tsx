@@ -160,7 +160,7 @@ function FollowCard({ item, lead, doneText, fresh, meEmpId, readAt, empMap, onEd
 
 /* 动态页：全部 = 部门/个人的完成时间线；@我的 = 执行或归属是我的任务；
    我提交的 = 我交出去的任务。完成流只认带完成时刻的已完成项，新的在最上面。 */
-export default function Feed({ items, deptList, empList, empMap, deptMap, meEmpId, readAt, newsCount, atNewsCount, onEdit, onAdd, onReply }: {
+export default function Feed({ items, deptList, empList, empMap, deptMap, meEmpId, readAt, newsCount, atNewsCount, onEdit, onAdd, onReply, onToggle }: {
   items: Item[]
   deptList: Dept[]
   empList: Emp[]
@@ -177,9 +177,11 @@ export default function Feed({ items, deptList, empList, empMap, deptMap, meEmpI
   onEdit: (i: Item) => void
   onAdd: (text: string) => void
   onReply: (item: Item, text: string) => void
+  /** 右栏已完成清单的勾选框：取消完成回到待完成。 */
+  onToggle: (i: Item) => void
 }) {
-  /* 顶部标签：全部动态 / @我的 / 我提交的。 */
-  const [tab, setTab] = useState<'all' | 'at' | 'mine'>('all')
+  /* 顶部标签：全部动态 / 我提交的。@我的常驻信息流右侧的中栏。 */
+  const [tab, setTab] = useState<'all' | 'mine'>('all')
   /* 筛选条件：全部 / 某个部门 / 某个员工，同一时刻只生效一个。 */
   const [filter, setFilter] = useState<Filter>({ kind: 'all' })
   /* 全部流里展开详情的任务 id：点击行展开备注与留言，再点收起。 */
@@ -289,7 +291,7 @@ export default function Feed({ items, deptList, empList, empMap, deptMap, meEmpI
   /* 录入条常驻在动态流上方，空清单时也能直接添加。 */
   return (
     <div className="feed2">
-      <div className="feed-main">
+      <div className="feed-cols">
         <form className="composer feed-add" onSubmit={e => { e.preventDefault(); submit() }}>
           <input ref={inputEl} type="text" value={text}
                  placeholder="回车快速添加：明天 交周报 重要 #工作"
@@ -301,16 +303,13 @@ export default function Feed({ items, deptList, empList, empMap, deptMap, meEmpI
         <div className="chiprow feed-filter">
           <button className={'chip' + (tab === 'all' ? ' on' : '')}
                   onClick={() => { setTab('all'); setOpenId(0) }}>全部动态</button>
-          <button className={'chip' + (tab === 'at' ? ' on' : '')} onClick={() => setTab('at')}>
-            @我的
-            {atNewsCount > 0 && <span className="fdnew msg">{atNewsCount}</span>}
-          </button>
           <button className={'chip' + (tab === 'mine' ? ' on' : '')} onClick={() => setTab('mine')}>
             我提交的
             {newsCount > 0 && <span className="fdnew">{newsCount}</span>}
           </button>
         </div>
 
+        <div className="feed-flow">
         {tab === 'all' && <>
         {!evList.length && (
           <div className="empty">
@@ -379,33 +378,6 @@ export default function Feed({ items, deptList, empList, empMap, deptMap, meEmpI
         </>}
         </>}
 
-        {tab === 'at' && <>
-        {!meEmpId && <div className="feed-none">
-          登录并绑定员工后，这里会展示指派给你、以及与你相关的任务动态。
-        </div>}
-
-        {!!meEmpId && !atList.length && <div className="feed-none">
-          还没有与你相关的任务。别人把执行员工或归属员工设为你时，任务会出现在这里。
-        </div>}
-
-        {!!meEmpId && !!atList.length && <>
-        <div className="feed-none minestat">
-          {'待完成 ' + atCnt.open + ' · 进行中 ' + atCnt.doing + ' · 已完成 ' + atCnt.done}
-        </div>
-        {atList.map(i => {
-          /* 卡片主体人 = 提交人：谁把这件事交给我；自己提交给自己的显示「我」。 */
-          const lead = !i.subEmpId ? '未指派' : i.subEmpId === meEmpId ? '我' : empMap.get(i.subEmpId) || '成员'
-          const doneBy = i.execEmpId ? empMap.get(i.execEmpId) || '成员' : '我'
-          return (
-            <FollowCard key={i.id} item={i} lead={lead}
-                        doneText={doneBy + ' 于 ' + fmtAt(i.at || 0) + ' 完成'}
-                        fresh={freshReply(i)} meEmpId={meEmpId} readAt={readAt}
-                        empMap={empMap} onEdit={onEdit} onReply={onReply} />
-          )
-        })}
-        </>}
-        </>}
-
         {tab === 'mine' && <>
         {!meEmpId && <div className="feed-none">
           登录并绑定员工后，这里会展示你提交的任务动态。<br />去「人员」页完成绑定。
@@ -431,9 +403,64 @@ export default function Feed({ items, deptList, empList, empMap, deptMap, meEmpI
         })}
         </>}
         </>}
+        </div>
+
+      {/* @我的：信息流与统计栏之间的中栏。任务简要保持可见，不藏在标签页里。 */}
+      <div className="feed-at">
+        <div className="grouphead">
+          <span>@我的</span>
+          <span className="n">{atList.length + ' 件' + (atNewsCount > 0 ? ' · ' + atNewsCount + ' 新留言' : '')}</span>
+        </div>
+        {!meEmpId && <div className="feed-none">
+          登录并绑定员工后，这里会展示指派给你的任务。
+        </div>}
+
+        {!!meEmpId && !atList.length && <div className="feed-none">
+          还没有与你相关的任务。别人把执行员工或归属员工设为你时会出现在这里。
+        </div>}
+
+        {!!meEmpId && !!atList.length && <>
+        <div className="feed-none minestat">
+          {'待完成 ' + atCnt.open + ' · 进行中 ' + atCnt.doing + ' · 已完成 ' + atCnt.done}
+        </div>
+        {atList.map(i => {
+          /* 卡片主体人 = 提交人：谁把这件事交给我；自己提交给自己的显示「我」。 */
+          const lead = !i.subEmpId ? '未指派' : i.subEmpId === meEmpId ? '我' : empMap.get(i.subEmpId) || '成员'
+          const doneBy = i.execEmpId ? empMap.get(i.execEmpId) || '成员' : '我'
+          return (
+            <FollowCard key={i.id} item={i} lead={lead}
+                        doneText={doneBy + ' 于 ' + fmtAt(i.at || 0) + ' 完成'}
+                        fresh={freshReply(i)} meEmpId={meEmpId} readAt={readAt}
+                        empMap={empMap} onEdit={onEdit} onReply={onReply} />
+          )
+        })}
+        </>}
+
+        {/* 已完成清单跟着 @我的 住中栏：中栏宽、右栏只留统计。
+            勾选框取消完成，回到待完成。 */}
+        <div className="grouphead"><span>已完成</span><span className="n">{evList.length + ' 件'}</span></div>
+        {!evList.length && <div className="feed-none">还没有已完成的任务。</div>}
+        {!!evList.length && (
+        <div className="fddone">
+          {evList.map(e => (
+            <div className="fddonerow" key={e.item.id}>
+              <button className="box" type="button" aria-label="取消完成"
+                      onClick={() => onToggle(e.item)}>{CHECK}</button>
+              <div className="body" onClick={() => onEdit(e.item)}>
+                <div className="txt">{e.item.t}</div>
+                <div className="meta">
+                  <span className="fdwho"><Ava name={e.who} size={16} />{e.who}</span>
+                  <span>{fmtAt(e.item.at!)}</span>
+                  {badgeOfDiff(e.diff)}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+        )}
       </div>
 
-      {tab === 'all' && !!evList.length && (
+      {/* 正文右栏：只留统计卡，不随左侧标签页切换。 */}
       <aside className="feed-side">
         <div className="grouphead"><span>这一周</span></div>
         <div className="wkstat">
@@ -455,7 +482,7 @@ export default function Feed({ items, deptList, empList, empMap, deptMap, meEmpI
           ))}
         </div>
       </aside>
-      )}
+      </div>
     </div>
   )
 }

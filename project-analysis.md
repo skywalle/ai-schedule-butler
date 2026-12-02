@@ -28,11 +28,12 @@ AI日程大管家是一个中文单页待办事项应用。它把任务管理拆
 index.html              入口；#root 用 display:contents 保持 body 容器链
 src/
   main.tsx              React 挂载（StrictMode）
-  App.tsx               壳：侧边栏、八视图切换、同步逻辑、导出
+  App.tsx               壳：侧边栏、八视图切换（URL 路由）、同步逻辑、导出
   components/           Sidebar / Planner / Board / Kanban / List /
                         BigCalendar / Progress / Feed / Team / PomoDock / Log
   lib/
     api.ts              服务端状态同步客户端（含日志上报、角色、绑定）
+    route.ts            地址栏路由：/<id> 路径 ↔ 视图，默认首页动态 /feed
     todo.js             纯逻辑：上海时区日期换算、解析、分桶、种子数据
     pomo.js             番茄钟纯逻辑：时长常量、番茄数、会话工厂
     holiday.ts          节假日查询：放假日与调休，Map 索引
@@ -109,7 +110,7 @@ State（全站状态）：`items` 数组 + `sort` 排序方式 + `nid` 下一个
 - **repo/check-state.js**：State 入参校验，错误文案带字段下标（如 `state.items[0].t 为空`），前端与 MCP 共用。
 - **repo/session.js**：登录会话。浏览器持原始 token，库里只存 sha256 摘要，泄库不泄会话；默认有效期 168 小时。
 - **repo/user.js**：用户角色（app_user 表）：admin 管部门员工与用户角色，user 只管待办。角色每次请求从库里读，改角色立即生效。首个登录者兜底成 admin，避免系统里没人能管角色。
-- **repo/op-log.js**：操作日志（op_log 表）。动作走白名单（add/quick-add/edit/delete/status/due/quad/assign/pomo/reply/bind + 6 个 mcp-*），路由层与 MCP 共用；时间锁死上海 wall-clock。
+- **repo/op-log.js**：操作日志（op_log 表）。动作走白名单（add/quick-add/edit/delete/status/due/quad/assign/pomo/reply/bind + 8 个 mcp-*），路由层与 MCP 共用；时间锁死上海 wall-clock。
 - **repo/state.js 的 bindEmpSso**：自助绑定不走整包 PUT（普通用户无权整包改 empList），直接条件更新 emp 表 sso_user 列；两人同时认领同一员工只有一个 affectedRows = 1；老库未迁移时整包写回顺带迁移。
 - **route/auth.js**：群晖 OIDC 登录。`/api/auth/login` 重定向到 SSO 登录页，`callback` 建会话种 Cookie，`logout` 销毁本地会话并跳群晖登出端点杀 SSO 会话（端点不可用时仅退本地并落「已退出」页），`me` 返回用户名与角色，`bind` 自助绑定员工。登录事务的临时态（state → nonce/PKCE）只放内存，进程重启只让登录到一半的人重试一次。`AUTH_ENABLED=true` 时挂 onRequest 守卫：未登录访问 `/api/*` 一律拦到登录页，守卫把 username 与角色挂到 `req.authUser` / `req.authRole`。OIDC client 进程内缓存，discover 每进程只做一次。
 - **route/state.js**：`/api` 路由；`checkPermDeptEmp` 把整包里的部门员工字段收紧为仅管理员可改（普通用户提交时剔除该字段，服务端比对拒绝越权）。校验失败返回 400 与字段级错误；错误一律带上下文抛出，不静默吞错。
@@ -142,6 +143,8 @@ State（全站状态）：`items` 数组 + `sort` 排序方式 + `nid` 下一个
 
 **自然语言录入**（`todo.js` 的 `parseInput`）：一行字同时解析象限（「重要」「紧急」自由组合）、状态（「进行中」）、日期（今天/明天/后天/下周/月日）、所有 `#` 关键字。手机打字是唯一高频录入方式，所以解析器优先于表单。
 
+**地址栏路由**（`route.ts`）：八个视图各占一条 `/<id>` 路径，默认首页为动态 `/feed`；用 History 不用 hash——`Tool.share` 的分享链接占用 `location.hash`。初始值从 URL 解析，刷新与直达链接落在原页面；切视图压历史记录，前进后退经 popstate 同步；未知路径 replace 成规范地址；标签页标题随视图切换。服务端 `setNotFoundHandler` 把未知路径兜底成 `index.html`。
+
 **视图层**（侧边栏八项）：
 
 - `Planner`：规划页，今日待办的专注视图，页内回车即添加，任务卡片带番茄钟面板。
@@ -150,7 +153,7 @@ State（全站状态）：`items` 数组 + `sort` 排序方式 + `nid` 下一个
 - `List`：按逾期/今天/明天/以后/没排期/已完成分桶，全部清单模式支持筛选与四种排序。
 - `BigCalendar`：月历总览，可改期；经 `holiday.ts` 标注放假日与调休日（Map 索引，每格一次查找）。
 - `Progress`：四项计数、7 天柱图、18 周热力格，清理已完成、导出 CSV 与海报。
-- `Feed`：完成动态时间线——谁、哪件、完成当天、相对到期日提前/逾期几天；备注纯文本预览与留言线程，留言随任务整包同步。
+- `Feed`：完成动态时间线——谁、哪件、完成当天、相对到期日提前/逾期几天；备注纯文本预览与留言线程，留言随任务整包同步。本地存「已读水位」（`feed-read-at`），晚于水位的完成与新留言计入角标；可跟踪「提交员工 / 执行员工是自己」的任务，@我 的新留言单独计数。
 - `Log`：操作日志页。动作筛选 chip（MCP 是伪动作，按 `mcp-` 前缀匹配）、每页 100 条。
 - `Team`：部门员工增删改与任务量侧栏；角色管理（仅 admin）。
 - `PomoDock`：番茄钟控制柄 + 悬浮坞。倒计时只驱动重渲染，归零结算在 interval 回调里做，每会话一份 ended 标志防止重复计番茄。

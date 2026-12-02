@@ -18,6 +18,7 @@
 - **团队管理**：部门与员工的增删改，任务可指派到部门与员工；员工可自助绑定群晖 SSO 用户名，部门员工仅管理员可改
 - **用户角色**：首个登录者自动成为管理员，可任免其他用户角色；普通用户只管待办
 - **操作日志**：新建、改期、改指派、番茄、留言等动作全留痕，MCP 操作单独标记，日志页可查可筛
+- **地址栏路由**：八个视图各占一条 `/<id>` 路径（如 `/feed`、`/board`），默认首页为动态 `/feed`；刷新保持、直达链接、前进后退均可用
 - **导出**：CSV 导出、Canvas 生成的完成海报
 - **明暗双主题**：暖白纸底 + 墨绿强调色，深色为暖黑，默认跟随系统
 - **MCP 接入**：AI 助手通过 MCP 协议直接读写待办
@@ -155,22 +156,27 @@ cd server && npm run mcp
 node <项目路径>/server/src/mcp/server.js
 ```
 
-工具一览（16 个）：
+工具一览（21 个）：
 
 | 工具 | 说明 |
 | --- | --- |
-| `getListTodo` | 按状态、日期桶、关键字、象限、部门、员工过滤读取，支持排序与分页；结果含番茄数 |
+| `getListTodo` | 按状态、日期桶、关键字、象限、部门、员工过滤读取，支持排序与分页；结果含番茄数与留言数 |
 | `getStatTodo` | 待办总览：状态 / 日期桶 / 关键字 / 象限分布，部门员工负载，今日与本周完成数，番茄数合计 |
+| `getListReply` | 读取任务留言线程 |
+| `getListOpLog` | 读取操作日志；`action` 传 `mcp` 匹配全部 MCP 操作 |
+| `getListDept` / `getListEmp` | 读取部门 / 员工列表，员工含 SSO 绑定 |
+| `getListUser` | 读取用户与角色 |
 | `addItemTodo` | 自然语言新增，如「明天 交周报 重要」 |
 | `addListTodo` | 批量新增：每行一条自然语言，解析规则同上 |
 | `setStatusTodo` | 修改状态：待完成 / 进行中 / 已完成；传 idList 可批量 |
 | `patchItemTodo` | 改标题、日期、象限、关键字、备注、番茄数 |
 | `setAssignTodo` | 部门 / 员工 / 执行 / 提交四路指派：不传不变、0 清除、正数设置 |
+| `addItemReply` | 追加留言 |
 | `removeItemTodo` | 按 id 批量删除 |
-| `getListDept` / `getListEmp` | 读取部门 / 员工列表 |
 | `addItemDept` / `renameItemDept` | 新增 / 重命名部门 |
 | `removeItemDept` | 删除部门：级联删除其员工，并清除任务上的相关指派 |
-| `addItemEmp` / `moveItemEmp` / `removeItemEmp` | 新增 / 调部门 / 删除员工，删除时清除任务上的相关指派 |
+| `addItemEmp` / `moveItemEmp` / `removeItemEmp` | 新增（可绑 SSO）/ 调部门 / 删除员工，删除时清除任务上的相关指派 |
+| `setBindEmp` | 绑定 / 解绑员工 SSO 用户名 |
 
 ## 目录结构
 

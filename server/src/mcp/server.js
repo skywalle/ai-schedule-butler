@@ -5,7 +5,8 @@ const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
 const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js');
 const { z } = require('zod');
 const { loadState, upsertState } = require('../repo/state');
-const { addOpLog } = require('../repo/op-log');
+const { addOpLog, getListOpLog, ACTION_SET } = require('../repo/op-log');
+const { getListUser } = require('../repo/user');
 const { checkState } = require('../repo/check-state');
 
 /* 日期换算与自然语言解析复用前端 src/lib/todo.js（ESM，CJS 动态 import），
@@ -62,6 +63,17 @@ function findEmp(state, empId) {
   return emp;
 }
 
+/* SSO 用户名规则与 checkState 一致：非空、≤128、全站唯一。
+   这里提前报错，比写库时的下标文案更直接。 */
+function checkSsoUser(state, ssoUser) {
+  const v = String(ssoUser).trim();
+  if (!v) throw new Error('ssoUser 为空');
+  if (v.length > 128) throw new Error('ssoUser 超出上限 128');
+  const bound = (state.empList || []).find(e => e.ssoUser === v);
+  if (bound) throw new Error(`SSO 账号 ${v} 已绑定员工 ${bound.id}（${bound.n}）`);
+  return v;
+}
+
 /* 桶与到期文案用实时零点计算，不借用任何模块级 TODAY。 */
 function bucketOfItem(item, today, lib) {
   if (statusOfItem(item) === 2) return '已完成';
@@ -102,6 +114,7 @@ function shapeItem(item, today, lib) {
     pomo: item.pomo || 0,
     note: item.note || '',
     at: item.at || 0,
+    replyCount: (item.replyList || []).length,
   };
 }
 
@@ -137,7 +150,7 @@ const READ_ONLY = { readOnlyHint: true };
 const DESTRUCTIVE = { destructiveHint: true };
 
 function buildServer() {
-  const server = new McpServer({ name: 'todo-day', version: '1.1.0' });
+  const server = new McpServer({ name: 'todo-day', version: '1.2.0' });
 
   server.registerTool('getListTodo', {
     description: '读取待办清单，可按状态、日期桶、关键字、象限、部门、员工过滤，支持排序与分页。',
@@ -526,16 +539,18 @@ function buildServer() {
   }));
 
   server.registerTool('addItemEmp', {
-    description: '新增员工，必须归属一个已存在的部门。',
+    description: '新增员工，必须归属一个已存在的部门；可顺带绑定群晖 SSO 用户名。',
     inputSchema: {
       n: z.string().min(1).describe('员工姓名'),
       deptId: z.number().int(),
+      ssoUser: z.string().optional().describe('绑定的群晖 SSO 用户名，全站唯一'),
     },
   }, serial(async (args) => {
     const state = await loadFullState();
     if ((state.empList || []).length >= 2000) throw new Error('员工数量已达上限 2000');
     const dept = findDept(state, args.deptId);
     const emp = { id: state.nid, n: args.n.trim(), deptId: dept.id };
+    if (args.ssoUser !== undefined) emp.ssoUser = checkSsoUser(state, args.ssoUser);
     state.nid += 1;
     state.empList = [...(state.empList || []), emp];
     await saveState(state);
@@ -576,6 +591,98 @@ function buildServer() {
           } : i);
     await saveState(state);
     return resultOf({ removedEmp: emp });
+  }));
+
+  server.registerTool('setBindEmp', {
+    description: '按 id 绑定或解绑员工的群晖 SSO 用户名：传 ssoUser 绑定，传空字符串解绑；' +
+      '员工已绑定他人、或该 SSO 账号已被占用时报错。',
+    inputSchema: {
+      id: z.number().int(),
+      ssoUser: z.string().describe('绑定的 SSO 用户名，空字符串表示解绑'),
+    },
+  }, serial(async (args) => {
+    const state = await loadFullState();
+    const emp = findEmp(state, args.id);
+    const v = args.ssoUser.trim();
+    if (v && emp.ssoUser && emp.ssoUser !== v) {
+      throw new Error(`员工 ${emp.id} 已绑定 ${emp.ssoUser}，先解绑再换绑`);
+    }
+    const changed = (emp.ssoUser || '') !== v;
+    if (v && changed) emp.ssoUser = checkSsoUser(state, v);
+    if (!v) delete emp.ssoUser;
+    await saveState(state);
+    if (changed) {
+      await addOpLog({
+        action: 'mcp-bind', actor: 'mcp',
+        itemTitle: emp.n, detail: { ssoUser: v },
+      });
+    }
+    return resultOf({ updated: emp });
+  }));
+
+  server.registerTool('getListReply', {
+    description: '读取一条待办的留言线程。',
+    inputSchema: {
+      id: z.number().int().describe('待办 id'),
+    },
+    annotations: READ_ONLY,
+  }, serial(async (args) => {
+    const state = await loadFullState();
+    const item = findItem(state, args.id);
+    return resultOf({ replyList: item.replyList || [] });
+  }));
+
+  server.registerTool('addItemReply', {
+    description: '给一条待办追加留言，与动态页快速回复一致：文本去首尾空白、超 500 字截断；' +
+      'empId 不传时记为未绑定来源（0）。',
+    inputSchema: {
+      id: z.number().int().describe('待办 id'),
+      text: z.string().min(1).describe('留言内容'),
+      empId: z.number().int().optional().describe('留言员工 id'),
+    },
+  }, serial(async (args) => {
+    const state = await loadFullState();
+    const item = findItem(state, args.id);
+    const text = args.text.trim();
+    if (!text) throw new Error('留言内容为空');
+    if (args.empId !== undefined) findEmp(state, args.empId);
+    const msg = { id: Date.now(), empId: args.empId || 0, text: text.slice(0, 500), at: Date.now() };
+    item.replyList = [...(item.replyList || []), msg];
+    await saveState(state);
+    await addOpLog({
+      action: 'mcp-reply', actor: 'mcp', itemId: item.id, itemTitle: item.t,
+      detail: { empId: msg.empId, text: msg.text },
+    });
+    return resultOf({ added: msg });
+  }));
+
+  server.registerTool('getListOpLog', {
+    description: '查询操作日志，按时间倒序。action 传 mcp 匹配全部 MCP 操作，也可传具体动作名。',
+    inputSchema: {
+      action: z.string().optional().describe('动作名或 mcp'),
+      itemId: z.number().int().optional(),
+      limit: z.number().int().min(1).max(500).default(50),
+      offset: z.number().int().min(0).default(0),
+    },
+    annotations: READ_ONLY,
+  }, serial(async (args) => {
+    const action = args.action || '';
+    if (action && action !== 'mcp' && !ACTION_SET.has(action)) {
+      throw new Error('未知操作类型: ' + action);
+    }
+    const logList = await getListOpLog({
+      action, itemId: args.itemId, limit: args.limit, offset: args.offset,
+    });
+    return resultOf({ logList });
+  }));
+
+  server.registerTool('getListUser', {
+    description: '读取已登录过的用户及其角色（admin/user）。',
+    inputSchema: {},
+    annotations: READ_ONLY,
+  }, serial(async () => {
+    const userList = await getListUser();
+    return resultOf({ userList });
   }));
 
   return server;

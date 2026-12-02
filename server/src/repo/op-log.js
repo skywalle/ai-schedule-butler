@@ -7,6 +7,7 @@ const { formatLocalDateTime } = require('../common');
 const ACTION_SET = new Set([
   'add', 'quick-add', 'edit', 'delete', 'status', 'due', 'quad', 'assign', 'pomo', 'reply', 'bind',
   'mcp-add', 'mcp-batch-add', 'mcp-patch', 'mcp-status', 'mcp-assign', 'mcp-delete',
+  'mcp-reply', 'mcp-bind',
 ]);
 
 /* 日志时间锁死上海 wall-clock，与 formatLocalDateTime 的全局约定一致。 */

@@ -608,17 +608,30 @@
 .tag.doing{ color:var(--accent); border-color:color-mix(in srgb, var(--accent) 40%, transparent) }
 
 /* ── 动态页：完成时间线 ──────────────────────────────────────────────────
-   主列按天分组，头像一列被竖发丝线串起，每个头像就是一个时间节点。
-   右栏是本周概览 + 近 7 天完成榜，与进度/人员页同构。 */
-.feed2{ display:grid; grid-template-columns:1fr 320px; gap:24px; padding:16px 20px 20px;
-        width:100%; align-items:start }
-@media (min-width:1400px){ .feed2{ padding:20px 32px 24px; gap:32px } }
-@media (max-width:900px){ .feed2{ grid-template-columns:1fr; gap:16px } }
-.feed-main,.feed-side{ min-width:0 }
+   正文内部三栏：左列动态流按天分组，中列 @我的 + 已完成清单，右列统计。 */
+.feed2{ padding:16px 20px 20px; width:100% }
+.feed-cols{ display:grid; grid-template-columns:1fr 460px 320px; gap:24px; align-items:start }
+@media (min-width:1400px){ .feed2{ padding:20px 32px 24px } .feed-cols{ gap:32px } }
+@media (max-width:1200px){
+  .feed-cols{ grid-template-columns:1fr 320px }
+  .feed-at{ grid-column:1; grid-row:4 }
+}
+@media (max-width:900px){ .feed-cols{ grid-template-columns:1fr; gap:16px } .feed-at{ grid-column:auto; grid-row:auto } }
+.feed-add,.feed-filter{ grid-column:1 / -1 }
+.feed-flow,.feed-at,.feed-side{ min-width:0 }
 .feed-add{ max-width:none; margin:0 0 12px }
 .feed-filter{ padding:2px 2px 6px }
 .chipsep{ width:1px; align-self:stretch; background:var(--line); margin:0 2px }
 .feed-none{ font-size:12px; color:var(--faint); padding:8px 2px }
+/* 中栏已完成清单：限高内滚，长清单不把统计卡顶出视口。 */
+.fddone{ max-height:46vh; overflow-y:auto; margin-bottom:14px }
+.fddonerow{ display:flex; gap:9px; align-items:flex-start; padding:6px; border-radius:var(--r) }
+.fddonerow:hover{ background:var(--raised) }
+.fddonerow .box{ background:var(--accent); border-color:var(--accent) }
+.fddonerow .box svg{ opacity:1; transform:none }
+.fddonerow .txt{ font-size:13.5px; color:var(--faint); text-decoration:line-through;
+  text-decoration-thickness:1px }
+.fddonerow .meta{ margin-top:2px; flex-wrap:wrap }
 /* 操作日志：单栏时间线，复用动态页的 fdlist/fdrow 结构。 */
 .logwrap{ padding:16px 20px 20px; max-width:860px }
 .logmore{ margin:12px 0 20px }

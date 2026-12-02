@@ -64,12 +64,16 @@ dist/                 已构建产物，可直接静态部署
 新增条目复用前端 `parseInput`，自然语言录入与网页语义一致；日期换算全走
 `src/lib/todo.js`，时区锁死 Asia/Shanghai。结果同时给文本与 structuredContent。
 
-工具（16 个）：读取 `getListTodo`（过滤/排序/分页，结果含番茄数 `pomo`）、
-`getStatTodo`（总览统计）、`getListDept` / `getListEmp`；待办写入 `addItemTodo`、
-`addListTodo`（批量）、`setStatusTodo`（单条/批量）、`patchItemTodo`（改内容/日期/象限/关键字/备注/番茄数）、
-`setAssignTodo`（部门/员工/执行/提交四路指派，不传=不变、0=清除）、`removeItemTodo`；
+工具（21 个）：读取 `getListTodo`（过滤/排序/分页，结果含番茄数 `pomo` 与留言数 `replyCount`）、
+`getStatTodo`（总览统计）、`getListDept` / `getListEmp`（含 SSO 绑定）、`getListReply`（留言线程）、
+`getListOpLog`（操作日志，`action` 传 `mcp` 匹配全部 MCP 操作）、`getListUser`（用户与角色）；
+待办写入 `addItemTodo`、`addListTodo`（批量）、`setStatusTodo`（单条/批量）、
+`patchItemTodo`（改内容/日期/象限/关键字/备注/番茄数）、
+`setAssignTodo`（部门/员工/执行/提交四路指派，不传=不变、0=清除）、`removeItemTodo`、
+`addItemReply`（追加留言）；
 团队写入 `addItemDept`、`renameItemDept`、`removeItemDept`（级联）、
-`addItemEmp`、`moveItemEmp`、`removeItemEmp`（级联清除指派）。
+`addItemEmp`（可绑 SSO）、`moveItemEmp`、`removeItemEmp`（级联清除指派）、
+`setBindEmp`（绑定/解绑 SSO）。
 
 番茄钟（25 分钟专注 + 5 分钟休息，每 4 个专注长休 15 分钟）由网页发起：
 任务卡点番茄按钮开始，全局悬浮坞计时，会话存进整状态（`pomoRun`）可刷新续跑；

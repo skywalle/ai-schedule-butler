@@ -5,6 +5,7 @@ import { editItem, newItem } from './lib/edit.js'
 import { SORTS, TODAY, DAY, dueText, emptyState, fmtDate, midnight, parseInput, statusOf, tagListOf, visible } from './lib/todo.js'
 import { getBreakMin, makeBreakRun, makeFocusRun, nextFocusRun, reviveRun } from './lib/pomo.js'
 import { getMe, getState, putState, postLog, bindEmp } from './lib/api'
+import { isKnownPath, pathOfView, viewOfPath } from './lib/route'
 import { bindSheet } from './lib/bind.js'
 import type { Item, State } from './lib/types'
 import Sidebar from './components/Sidebar'
@@ -23,6 +24,8 @@ const store = Tool.store('todo-day', null as State | null)
 /* 动态页未读水位：上次打开「动态」的时刻，晚于它的「我提交的」完成算新动态。 */
 const readAtStore = Tool.store('feed-read-at', 0)
 const PLUS = <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
+/* 视图标题：顶栏与浏览器标签页标题共用一份。 */
+const TITLES: Record<string, string> = { today: '规划', board: '象限', list: '清单', cal: '日历', prog: '进度', feed: '动态', log: '日志', team: '人员' }
 
 /* 旧缓存/旧服务端数据没有部门员工字段：读到就补齐，避免下游到处是兜底。
    旧数据还是单值分组 g：一并迁成 tagList，关键字聚合和筛选才有数。
@@ -34,7 +37,8 @@ const norm = (s: State | null): State | null =>
 
 export default function App() {
   const [st, setSt] = useState<State>(() => norm(store.get()) || (emptyState() as State))
-  const [view, setView] = useState('board')      // feed | log | today | board | list | cal | prog | team
+  /* 视图跟地址栏走：初始值从 URL 解析，刷新与直达链接才能落在原页面。 */
+  const [view, setViewState] = useState<string>(() => viewOfPath(location.pathname))
   const [listMode, setListMode] = useState('flow') // flow | all
   const [tag, setTag] = useState('')             // '' = 全部关键字
   const [filter, setFilter] = useState('all')
@@ -81,6 +85,30 @@ export default function App() {
     return () => clearTimeout(pushTimer.current)
   }, [st])
   const patch = (f: (s: State) => State) => setSt(s => f({ ...s, items: s.items.slice() }))
+
+  /* 切视图压一条历史记录；同视图不重复压栈，后退才不会卡在原地。 */
+  const setView = (v: string) => {
+    if (v === view) return
+    history.pushState(null, '', pathOfView(v))
+    setViewState(v)
+  }
+
+  /* 前进后退：地址栏变了，视图跟着走。 */
+  useEffect(() => {
+    const onPop = () => setViewState(viewOfPath(location.pathname))
+    addEventListener('popstate', onPop)
+    return () => removeEventListener('popstate', onPop)
+  }, [])
+
+  /* 首次落地：'/' 或未知路径改成默认视图的规范地址，地址栏与所见页面一致。 */
+  useEffect(() => {
+    if (!isKnownPath(location.pathname)) {
+      history.replaceState(null, '', pathOfView(viewOfPath(location.pathname)))
+    }
+  }, [])
+
+  /* 标签页标题跟着视图走：多开几个标签也分得清谁是谁。 */
+  useEffect(() => { document.title = TITLES[view] + ' · AI日程大管家' }, [view])
 
   /* 操作日志：fire-and-forget 上报，失败只告警，不阻塞本地变更。 */
   const logOp = (action: string, item: { id?: number; t: string }, detail?: Record<string, unknown>) => {
@@ -382,8 +410,6 @@ export default function App() {
   const pomoCtl: PomoCtl = { run: st.pomoRun, pause: togglePausePomo, finish: finishPomoEarly,
                              drop: dropPomo, next: nextPomo, end: onPhaseEnd }
 
-  const titles: Record<string, string> = { today: '规划', board: '象限', list: '清单', cal: '日历', prog: '进度', feed: '动态', log: '日志', team: '人员' }
-
   return (
     <div className={'app v-' + view}>
       <Sidebar items={st.items} view={view} tag={tag} feedNews={feedNews}
@@ -392,7 +418,7 @@ export default function App() {
       <div className="main">
         <div className="topbar">
           <div>
-            <div className="title">{titles[view]}</div>
+            <div className="title">{TITLES[view]}</div>
             <div className="sub">{st.items.filter(i => statusOf(i) !== 2).length + ' OPEN'}</div>
           </div>
           <span className="spacer" />
@@ -536,7 +562,7 @@ export default function App() {
 
           {view === 'feed' && <Feed items={scoped} deptList={deptList} empList={empList} empMap={empMap} deptMap={deptMap}
                     meEmpId={boundEmpId} readAt={feedReadAt} newsCount={newsSub} atNewsCount={newsAt}
-                    onEdit={edit} onAdd={quickAdd} onReply={reply} />}
+                    onEdit={edit} onAdd={quickAdd} onReply={reply} onToggle={toggle} />}
 
           {view === 'log' && <LogView />}
 
