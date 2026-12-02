@@ -11,6 +11,7 @@ const ICO = {
   cal: <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>,
   prog: <svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>,
   feed: <svg viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>,
+  log: <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>,
   team: <svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3 2.8-4.5 5.5-4.5s4.9 1.5 5.5 4.5M16 5.2a3 3 0 1 1 0 5.8M17.6 14.8c2 .4 3.1 1.8 3.4 4.2"/></svg>,
   check: <svg viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></svg>,
   moon: <svg viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg>,
@@ -18,6 +19,7 @@ const ICO = {
 }
 const NAV = [
   { id: 'feed', n: '动态' },
+  { id: 'log', n: '日志' },
   { id: 'today', n: '规划' },
   { id: 'board', n: '象限' },
   { id: 'list', n: '清单' },
@@ -33,17 +35,22 @@ export const gcolor = (g: string) => {
   return PALETTE[h % PALETTE.length]
 }
 
-export default function Sidebar({ items, view, tag, onNav, onTag, themeHost }: {
+export default function Sidebar({ items, view, tag, feedNews, onNav, onTag, themeHost }: {
   items: Item[]
   view: string
   tag: string
+  /** 「动态」新完成件数：大于 0 时角标改显它并用强调色。 */
+  feedNews: number
   onNav: (v: string) => void
   onTag: (g: string) => void
   themeHost: React.RefObject<HTMLDivElement | null>
 }) {
   const [user, setUser] = useState('')
+  const [role, setRole] = useState('')
   useEffect(() => {
-    getMe().then(info => { if (info) setUser(info.username) })
+    getMe().then(info => {
+      if (info) { setUser(info.username); setRole(info.role) }
+    })
   }, [])
   const open = items.filter(i => statusOf(i) !== 2).length
   /* 「规划」角标：逾期且未完成的数量，是规划页左列的压力指标。 */
@@ -76,7 +83,7 @@ export default function Sidebar({ items, view, tag, onNav, onTag, themeHost }: {
             <span>{v.n}</span>
             {v.id === 'today' ? <i className="cnt">{todayOpen}</i>
               : v.id === 'list' ? <i className="cnt">{open}</i>
-              : v.id === 'feed' ? <i className="cnt">{todayDone}</i> : null}
+              : v.id === 'feed' ? <i className={'cnt' + (feedNews > 0 ? ' hot' : '')}>{feedNews > 0 ? feedNews : todayDone}</i> : null}
           </button>
         ))}
       </nav>
@@ -98,12 +105,17 @@ export default function Sidebar({ items, view, tag, onNav, onTag, themeHost }: {
       <div className="sidefoot" ref={themeHost}>
         {user ? (
           <div className="sideuser">
-            <span className="uava">{ICO.user}</span>
-            <span className="uname" title={user}>{user}</span>
-            <a className="ulogout" href="/api/auth/logout"
-               onClick={e => { if (!window.confirm('退出登录？')) e.preventDefault() }}>
-              退出
-            </a>
+            <div className="urow">
+              <span className="uava">{ICO.user}</span>
+              <span className="uname" title={user}>{user}</span>
+            </div>
+            <div className="urow">
+              {role === 'admin' ? <span className="urole">管理员</span> : null}
+              <a className="ulogout" href="/api/auth/logout"
+                 onClick={e => { if (!window.confirm('退出登录？')) e.preventDefault() }}>
+                退出
+              </a>
+            </div>
           </div>
         ) : null}
       </div>

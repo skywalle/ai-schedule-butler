@@ -59,7 +59,9 @@
 .snav.sm{ font-size:12.5px; padding:6px 10px }
 .snav .gdot{ width:8px; height:8px; border-radius:3px; flex:none }
 .sidefoot{ display:flex; align-items:center; gap:8px; padding:10px 12px; border-top:1px solid var(--line-soft) }
-.sideuser{ display:flex; align-items:center; gap:8px; min-width:0; flex:1 }
+/* 用户区两行：用户名独占一行，不被徽章和退出挤占；仍超长才省略，title 兜底。 */
+.sideuser{ display:flex; flex-direction:column; align-items:stretch; gap:6px; min-width:0; flex:1 }
+.sideuser .urow{ display:flex; align-items:center; gap:8px; min-width:0 }
 .sideuser .uava{ width:24px; height:24px; border-radius:8px; background:var(--accent-soft);
   color:var(--accent); display:grid; place-items:center; flex:none }
 .sideuser .uava svg{ width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.8;
@@ -67,8 +69,19 @@
 .sideuser .uname{ font-size:12.5px; color:var(--muted); white-space:nowrap; overflow:hidden;
   text-overflow:ellipsis }
 .sideuser .ulogout{ font-size:12px; color:var(--faint); text-decoration:none; padding:4px 8px;
-  border-radius:6px; flex:none }
+  border-radius:6px; flex:none; margin-left:auto }
 .sideuser .ulogout:hover{ background:var(--raised); color:var(--ink) }
+.sideuser .urole{ font-size:11px; color:var(--accent); background:var(--accent-soft);
+  padding:2px 6px; border-radius:6px; flex:none }
+
+/* 人员页「添加绑定」提示条：当前账号未绑定员工时出现在员工区顶部。 */
+.bindbar{ display:flex; align-items:center; gap:10px; padding:10px 12px; margin:2px 0 8px;
+  background:var(--accent-soft); border-radius:var(--r); font-size:12.5px; color:var(--accent) }
+.bindbar .btn{ margin-left:auto; flex:none }
+
+/* 绑定面板：说明文字与员工 chips 的间距。 */
+.bindhint{ font-size:13px; color:var(--muted); margin-bottom:12px }
+.bindrow{ margin-bottom:4px }
 
 /* 手机端：侧边栏收成顶部横条，四个切换 + 分组进横向滚动。 */
 @media (max-width:899px){
@@ -465,6 +478,10 @@
 .trow .cnt{ margin-left:auto; font-family:var(--mono); font-style:normal; font-size:11px; color:var(--faint) }
 .trow .tdept{ display:flex; gap:5px; flex-wrap:wrap; margin-left:auto }
 .trow .tdept .chip{ font-size:11px; padding:3px 9px }
+/* 只读态：普通用户看人员页时，部门与 SSO 绑定只显示文字。 */
+.trow .tdept.ro{ font-size:11.5px; color:var(--muted) }
+.trow .tssorole{ flex:none; width:150px; font-size:11.5px; color:var(--muted);
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .trow .tacts{ display:flex; gap:4px; flex:none; margin-left:8px }
 .trow .tacts .miniib{
   width:20px; height:20px; border-radius:50%;
@@ -602,6 +619,9 @@
 .feed-filter{ padding:2px 2px 6px }
 .chipsep{ width:1px; align-self:stretch; background:var(--line); margin:0 2px }
 .feed-none{ font-size:12px; color:var(--faint); padding:8px 2px }
+/* 操作日志：单栏时间线，复用动态页的 fdlist/fdrow 结构。 */
+.logwrap{ padding:16px 20px 20px; max-width:860px }
+.logmore{ margin:12px 0 20px }
 .feed-dayhead{ padding-left:2px }
 .fdlist{ position:relative; padding:2px 0 8px }
 .fdlist::before{ content:''; position:absolute; left:13px; top:18px; bottom:18px;
@@ -635,3 +655,50 @@
 .fdrank .bar i{ display:block; height:100%; background:var(--accent); border-radius:3px }
 .fdrank .v{ font-family:var(--mono); font-size:11px; color:var(--faint);
   width:20px; text-align:right; font-variant-numeric:tabular-nums }
+
+/* ── 动态页改版：状态徽标 / 我提交的跟进卡 / 备注留言 ───────────────────────
+   状态徽标是行内最醒目的信息；留言气泡挂在时间线发丝右侧；
+   「我提交的」任务卡整体可点编辑，新完成的整条浅绿高亮。 */
+.fdst{ font-size:10.5px; font-weight:600; padding:1.5px 7px; border-radius:99px; line-height:1.5;
+  white-space:nowrap; flex:none }
+.fdst.todo{ color:var(--muted); background:var(--raised) }
+.fdst.doing{ color:var(--warn); background:color-mix(in srgb, var(--warn) 12%, transparent) }
+.fdst.done{ color:var(--pos); background:color-mix(in srgb, var(--pos) 12%, transparent) }
+.snav .cnt.hot{ min-width:16px; height:15px; padding:0 4px; border-radius:9px; text-align:center;
+  line-height:15px; background:var(--accent); color:var(--accent-ink) }
+.fdcmt{ display:inline-flex; align-items:center; gap:2px; flex:none; color:var(--faint); font-size:11px }
+.fdcmt svg{ width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:1.6;
+  stroke-linecap:round; stroke-linejoin:round }
+.fdsub{ color:var(--faint); font-size:11.5px }
+/* 展开详情：左侧细线接着时间线发丝；备注灰块 + 留言逐条 + 快速回复。 */
+.fddetail{ margin-top:6px; border-left:2px solid var(--line); padding:2px 0 2px 12px;
+  display:flex; flex-direction:column; gap:7px }
+.fdnote{ font-size:12px; color:var(--muted); background:var(--raised); border-radius:8px;
+  padding:6px 10px; line-height:1.5; word-break:break-all }
+.fdthread{ display:flex; flex-direction:column; gap:5px }
+.fdmsg{ display:flex; align-items:baseline; gap:6px; font-size:12.5px; min-width:0 }
+.fdmsg .who{ flex:none; font-weight:600 }
+.fdmsg .tx{ color:var(--muted); word-break:break-all; min-width:0 }
+.fdmsg .tm{ margin-left:auto; flex:none; font-size:10.5px; color:var(--faint);
+  font-family:var(--mono); font-variant-numeric:tabular-nums }
+.fdreply{ display:flex; gap:6px; align-items:center }
+.fdreply input{ flex:1; min-width:0; font:inherit; font-size:12.5px; padding:6px 11px;
+  color:var(--ink); background:var(--raised); border:1px solid var(--line);
+  border-radius:99px; outline:none; transition:border-color var(--fast) }
+.fdreply input:focus{ border-color:var(--accent); background:var(--panel) }
+.fdedit{ align-self:flex-start; border:0; background:none; padding:0; cursor:pointer;
+  font-size:11.5px; color:var(--accent) }
+/* 我提交的跟进卡。 */
+.fdcard{ position:relative; padding:9px 10px 10px; border-radius:var(--r) }
+.fdcard:hover{ background:var(--raised) }
+.fdcard.new{ background:color-mix(in srgb, var(--pos) 7%, transparent) }
+.fdcard.fresh{ background:color-mix(in srgb, var(--warn) 7%, transparent) }
+.fdcard-h{ display:flex; align-items:center; gap:8px; min-width:0 }
+.fdcard-h .fdt{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  font-size:13.5px; cursor:pointer }
+.fdcard .meta{ display:flex; align-items:center; gap:7px; flex-wrap:wrap; margin-top:5px }
+.fdwho{ display:inline-flex; align-items:center; gap:4px; font-size:12px; color:var(--muted); flex:none }
+.fdnew{ flex:none; font-size:10.5px; font-weight:600; padding:1.5px 7px; border-radius:99px;
+  line-height:1.5; color:var(--pos); background:color-mix(in srgb, var(--pos) 14%, transparent) }
+.fdnew.msg{ color:var(--warn); background:color-mix(in srgb, var(--warn) 14%, transparent) }
+.minestat{ padding:0 2px 8px; color:var(--muted) }

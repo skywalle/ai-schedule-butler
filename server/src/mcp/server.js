@@ -5,6 +5,7 @@ const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
 const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js');
 const { z } = require('zod');
 const { loadState, upsertState } = require('../repo/state');
+const { addOpLog } = require('../repo/op-log');
 const { checkState } = require('../repo/check-state');
 
 /* 日期换算与自然语言解析复用前端 src/lib/todo.js（ESM，CJS 动态 import），
@@ -224,6 +225,7 @@ function buildServer() {
     state.nid += 1;
     state.items.unshift(item);
     await saveState(state);
+    await addOpLog({ action: 'mcp-add', actor: 'mcp', itemId: item.id, itemTitle: item.t });
     return resultOf({ added: shapeItem(item, lib.midnight(Date.now()), lib) });
   }));
 
@@ -255,6 +257,9 @@ function buildServer() {
       addedList.unshift(shapeItem(state.items[0], lib.midnight(Date.now()), lib));
     }
     await saveState(state);
+    for (const added of addedList) {
+      await addOpLog({ action: 'mcp-batch-add', actor: 'mcp', itemId: added.id, itemTitle: added.t });
+    }
     return resultOf({ addedCount: addedList.length, addedList });
   }));
 
@@ -281,6 +286,12 @@ function buildServer() {
       updatedList.push(shapeItem(item, lib.midnight(Date.now()), lib));
     }
     await saveState(state);
+    for (const updated of updatedList) {
+      await addOpLog({
+        action: 'mcp-status', actor: 'mcp', itemId: updated.id, itemTitle: updated.t,
+        detail: { status: args.status },
+      });
+    }
     return resultOf({ updatedCount: updatedList.length, updatedList });
   }));
 
@@ -306,6 +317,12 @@ function buildServer() {
     if (args.note !== undefined) item.note = args.note;
     if (args.pomo !== undefined) item.pomo = args.pomo;
     await saveState(state);
+    const fieldList = ['t', 'due', 'quad', 'tagList', 'note', 'pomo']
+      .filter(f => args[f] !== undefined);
+    await addOpLog({
+      action: 'mcp-patch', actor: 'mcp', itemId: item.id, itemTitle: item.t,
+      detail: { fieldList },
+    });
     return resultOf({ updated: shapeItem(item, lib.midnight(Date.now()), lib) });
   }));
 
@@ -343,6 +360,12 @@ function buildServer() {
     if (args.subEmpId) item.subEmpId = findEmp(state, args.subEmpId).id;
     else if (args.subEmpId === 0) delete item.subEmpId;
     await saveState(state);
+    const fieldList = ['deptId', 'empId', 'execEmpId', 'subEmpId']
+      .filter(f => args[f] !== undefined);
+    await addOpLog({
+      action: 'mcp-assign', actor: 'mcp', itemId: item.id, itemTitle: item.t,
+      detail: { fieldList },
+    });
     return resultOf({ updated: shapeItem(item, lib.midnight(Date.now()), lib) });
   }));
 
@@ -355,11 +378,14 @@ function buildServer() {
   }, serial(async (args) => {
     const state = await loadFullState();
     const idSet = new Set(args.idList);
-    const beforeCount = state.items.length;
+    const removedList = state.items.filter(i => idSet.has(i.id));
     state.items = state.items.filter(i => !idSet.has(i.id));
-    const removedCount = beforeCount - state.items.length;
+    const removedCount = removedList.length;
     if (!removedCount) throw new Error(`没有匹配的待办 id: ${args.idList.join(', ')}`);
     await saveState(state);
+    for (const removed of removedList) {
+      await addOpLog({ action: 'mcp-delete', actor: 'mcp', itemId: removed.id, itemTitle: removed.t });
+    }
     return resultOf({ removedCount });
   }));
 

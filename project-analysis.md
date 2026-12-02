@@ -2,7 +2,7 @@
 
 ## 1. 项目概述
 
-AI日程大管家是一个中文单页待办事项应用。它把任务管理拆成七个视图：规划页、四象限看板、双模式清单、月历、进度统计、完成动态、人员管理；并内置番茄钟与节假日标注。录入走自然语言，数据落在服务端 MariaDB，localStorage 只当离线缓存。
+AI日程大管家是一个中文单页待办事项应用。它把任务管理拆成八个视图：动态、操作日志、规划页、四象限看板、双模式清单、月历、进度统计、人员管理；并内置番茄钟与节假日标注。录入走自然语言，数据落在服务端 MariaDB，localStorage 只当离线缓存。
 
 应用已完成全栈化改造：任何设备打开同一地址，看到的是同一份清单。
 
@@ -28,15 +28,16 @@ AI日程大管家是一个中文单页待办事项应用。它把任务管理拆
 index.html              入口；#root 用 display:contents 保持 body 容器链
 src/
   main.tsx              React 挂载（StrictMode）
-  App.tsx               壳：侧边栏、七视图切换、同步逻辑、导出
+  App.tsx               壳：侧边栏、八视图切换、同步逻辑、导出
   components/           Sidebar / Planner / Board / Kanban / List /
-                        BigCalendar / Progress / Feed / Team / PomoDock
+                        BigCalendar / Progress / Feed / Team / PomoDock / Log
   lib/
-    api.ts              服务端状态同步客户端
+    api.ts              服务端状态同步客户端（含日志上报、角色、绑定）
     todo.js             纯逻辑：上海时区日期换算、解析、分桶、种子数据
     pomo.js             番茄钟纯逻辑：时长常量、番茄数、会话工厂
     holiday.ts          节假日查询：放假日与调休，Map 索引
     holiday-data.json   国务院放假安排数据
+    bind.js             自助绑定员工面板
     heat.js             18 周热力格数据
     edit.js             编辑抽屉
     kit.js              主题、图表、toast、CSV
@@ -50,13 +51,18 @@ server/                 Fastify 后端
   src/config.js         环境变量配置（带默认值）
   src/common.js         toSafeInt、formatLocalDateTime（luxon，上海时区）
   src/db.js             连接池 + 幂等建表
-  src/repo/state.js     loadState / upsertState
+  src/repo/state.js     loadState / upsertState、bindEmpSso 自助绑定、老库部门员工迁移
   src/repo/check-state.js  State 入参校验
   src/repo/session.js   登录会话（token 存 sha256 摘要）
-  src/route/state.js    /api 路由 + 入参校验
-  src/route/auth.js     群晖 OIDC 登录 + 访问守卫
+  src/repo/user.js      用户角色（app_user 表，首登兜底 admin）
+  src/repo/op-log.js    操作日志（op_log 表，动作白名单，MCP 直写）
+  src/route/state.js    /api 路由 + 入参校验；部门员工字段仅管理员可整包改
+  src/route/auth.js     群晖 OIDC 登录 + 访问守卫 + 自助绑定
+  src/route/user.js     用户角色管理，仅管理员（认证开启时注册）
+  src/route/op-log.js   日志上报（白名单校验）与读取（过滤 + 分页）
   src/mcp/              MCP 服务（stdio）
   src/server.js         入口，托管 dist/
+  test/                 node:test 用例（npm test）
 public/fonts/           Geist 字体
 ```
 
@@ -80,6 +86,9 @@ Item（单条任务）：
 | at | number | 完成时间戳 |
 | note | string | 备注 |
 | pomo | number? | 已完成番茄数 |
+| replyList | Reply[]? | 留言列表：动态页快速回复产生，随任务整包同步 |
+
+Reply（一条任务留言）：id、empId（留言员工；0 表示入口未绑定身份）、text、at。
 
 PomoRun（全局唯一番茄钟会话）：itemId、kind（focus / break）、endAt（未暂停时的截止时刻）、leftMs（暂停时的剩余）、cycle（本链条已完成的专注数，每 4 个一次长休）、paused。
 
@@ -87,7 +96,7 @@ Dept / Emp（团队）：`deptList` 部门、`empList` 员工；员工可带 `ss
 
 State（全站状态）：`items` 数组 + `sort` 排序方式 + `nid` 下一个 id + `deptList` / `empList` + `pomoRun` + `titles` 自定义象限与列名。
 
-数据库还有一张 `session` 表存登录会话：token（sha256 摘要）、username、expire_at。
+业务表除单行存全量 State 的 `todo_state` 外，还有三张：`session`（登录会话，token 存 sha256 摘要）、`app_user`（username + role）、`op_log`（at / actor / action / item_id / item_title / detail，部门员工也落 `dept` / `emp` 两张表，`sso_user` 列在 `emp` 上）。
 
 ## 5. 后端设计
 
@@ -99,8 +108,13 @@ State（全站状态）：`items` 数组 + `sort` 排序方式 + `nid` 下一个
 - **repo/state.js**：单行 JSON 存全量 State（id 固定 1）。`INSERT ... ON DUPLICATE KEY UPDATE` 单语句原子完成，并发保存不会互相覆盖出脏行。
 - **repo/check-state.js**：State 入参校验，错误文案带字段下标（如 `state.items[0].t 为空`），前端与 MCP 共用。
 - **repo/session.js**：登录会话。浏览器持原始 token，库里只存 sha256 摘要，泄库不泄会话；默认有效期 168 小时。
-- **route/auth.js**：群晖 OIDC 登录。`/api/auth/login` 重定向到 SSO 登录页，`callback` 建会话种 Cookie，`logout` 销毁，`me` 返回当前用户。登录事务的临时态（state → nonce/PKCE）只放内存，进程重启只让登录到一半的人重试一次。`AUTH_ENABLED=true` 时挂 onRequest 守卫：未登录访问 `/api/*` 一律拦到登录页。OIDC client 进程内缓存，discover 每进程只做一次。
-- **route/state.js**：`/api` 路由，校验失败返回 400 与字段级错误；错误一律带上下文抛出，不静默吞错。
+- **repo/user.js**：用户角色（app_user 表）：admin 管部门员工与用户角色，user 只管待办。角色每次请求从库里读，改角色立即生效。首个登录者兜底成 admin，避免系统里没人能管角色。
+- **repo/op-log.js**：操作日志（op_log 表）。动作走白名单（add/quick-add/edit/delete/status/due/quad/assign/pomo/reply/bind + 6 个 mcp-*），路由层与 MCP 共用；时间锁死上海 wall-clock。
+- **repo/state.js 的 bindEmpSso**：自助绑定不走整包 PUT（普通用户无权整包改 empList），直接条件更新 emp 表 sso_user 列；两人同时认领同一员工只有一个 affectedRows = 1；老库未迁移时整包写回顺带迁移。
+- **route/auth.js**：群晖 OIDC 登录。`/api/auth/login` 重定向到 SSO 登录页，`callback` 建会话种 Cookie，`logout` 销毁本地会话并跳群晖登出端点杀 SSO 会话（端点不可用时仅退本地并落「已退出」页），`me` 返回用户名与角色，`bind` 自助绑定员工。登录事务的临时态（state → nonce/PKCE）只放内存，进程重启只让登录到一半的人重试一次。`AUTH_ENABLED=true` 时挂 onRequest 守卫：未登录访问 `/api/*` 一律拦到登录页，守卫把 username 与角色挂到 `req.authUser` / `req.authRole`。OIDC client 进程内缓存，discover 每进程只做一次。
+- **route/state.js**：`/api` 路由；`checkPermDeptEmp` 把整包里的部门员工字段收紧为仅管理员可改（普通用户提交时剔除该字段，服务端比对拒绝越权）。校验失败返回 400 与字段级错误；错误一律带上下文抛出，不静默吞错。
+- **route/user.js**：用户角色管理，路由入口统一查 admin 角色，非管理员 403；只在认证开启时注册。
+- **route/op-log.js**：`POST /api/log` 上报只收白名单动作，校验失败返回文案不抛异常；`GET /api/log` 按动作（mcp 前缀匹配）/ itemId 过滤，limit 上限 500。
 - **server.js**：数据库不可用就拒绝启动——持久化是核心能力，静默降级等于丢数据。检测到 `dist/` 存在时用 @fastify/static 托管，单进程同时供页面与 API。
 
 ## 6. API 一览
@@ -112,18 +126,23 @@ State（全站状态）：`items` 数组 + `sort` 排序方式 + `nid` 下一个
 | PUT | /api/state | 整体保存状态；校验失败返回 400 与字段级错误 |
 | GET | /api/auth/login | 重定向到群晖登录页（AUTH_ENABLED 时才注册） |
 | GET | /api/auth/callback | 群晖登录回调，建立会话后跳回首页 |
-| GET | /api/auth/logout | 销毁会话并跳回首页 |
-| GET | /api/auth/me | 返回当前登录用户名，未登录 401 |
+| GET | /api/auth/logout | 销毁本地会话；IdP 支持登出端点则连带注销群晖会话，否则落「已退出」页 |
+| GET | /api/auth/logged-out | 退出后的落地页，含重新登录入口 |
+| GET | /api/auth/me | 返回当前登录用户名与角色，未登录 401 |
+| POST | /api/auth/bind | 自助绑定：登录人认领一位未绑定员工，冲突返回 409/400 |
+| GET / PATCH | /api/user | 用户角色列表 / 任免角色，仅管理员（认证开启时注册） |
+| POST | /api/log | 前端操作上报，只收白名单动作；MCP 动作由 MCP 进程直写 repo，不走此接口 |
+| GET | /api/log | 读取操作日志，支持动作（mcp 为前缀匹配）、itemId 过滤与 limit/offset 分页 |
 
 前端同步策略：启动先读 localStorage 立即渲染，再从服务端拉全量覆盖；此后每次变更先落本地缓存，再防抖 500ms 推送服务端；推送失败 toast 提示并保持本地。接口返回 401 时前端自动跳 `/api/auth/login` 重新登录；侧边栏底部显示登录用户名与退出入口。番茄钟会话按 endAt 重算剩余：整状态可能是几分钟前同步过来的。
 
 ## 7. 前端架构
 
-**数据流**：`App.tsx` 持有单一 `st` state，所有修改经 `patch` 做不可变更新（浅拷贝 items 数组）。`live` ref 保证防抖推送读到最新值。`norm()` 负责旧数据迁移：补齐部门员工字段、单值 g 迁成 tagList、pomoRun 按 endAt 复活。
+**数据流**：`App.tsx` 持有单一 `st` state，所有修改经 `patch` 做不可变更新（浅拷贝 items 数组）。`live` ref 保证防抖推送读到最新值。`norm()` 负责旧数据迁移：补齐部门员工字段、单值 g 迁成 tagList、pomoRun 按 endAt 复活。写操作经 `logOp()` 顺手上报操作日志（`POST /api/log`，白名单动作），失败不阻断主流程。
 
 **自然语言录入**（`todo.js` 的 `parseInput`）：一行字同时解析象限（「重要」「紧急」自由组合）、状态（「进行中」）、日期（今天/明天/后天/下周/月日）、所有 `#` 关键字。手机打字是唯一高频录入方式，所以解析器优先于表单。
 
-**视图层**（侧边栏七项）：
+**视图层**（侧边栏八项）：
 
 - `Planner`：规划页，今日待办的专注视图，页内回车即添加，任务卡片带番茄钟面板。
 - `Board`：艾森豪威尔四象限，象限与列名可重命名。
@@ -131,8 +150,9 @@ State（全站状态）：`items` 数组 + `sort` 排序方式 + `nid` 下一个
 - `List`：按逾期/今天/明天/以后/没排期/已完成分桶，全部清单模式支持筛选与四种排序。
 - `BigCalendar`：月历总览，可改期；经 `holiday.ts` 标注放假日与调休日（Map 索引，每格一次查找）。
 - `Progress`：四项计数、7 天柱图、18 周热力格，清理已完成、导出 CSV 与海报。
-- `Feed`：完成动态时间线——谁、哪件、完成当天、相对到期日提前/逾期几天。
-- `Team`：部门员工增删改与任务量侧栏。
+- `Feed`：完成动态时间线——谁、哪件、完成当天、相对到期日提前/逾期几天；备注纯文本预览与留言线程，留言随任务整包同步。
+- `Log`：操作日志页。动作筛选 chip（MCP 是伪动作，按 `mcp-` 前缀匹配）、每页 100 条。
+- `Team`：部门员工增删改与任务量侧栏；角色管理（仅 admin）。
 - `PomoDock`：番茄钟控制柄 + 悬浮坞。倒计时只驱动重渲染，归零结算在 interval 回调里做，每会话一份 ended 标志防止重复计番茄。
 
 **样式体系**：三层 CSS。`kit.css` 定义设计 token（暖纸调色板 + 暗色主题、发丝线、等宽数字）；`tool.css` 画应用壳；`app.css` 写本页组件。主题切换改 `data-theme`，图表通过 `kit.js` 注册的 builder 原地重建，不重载页面。

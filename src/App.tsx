@@ -4,7 +4,8 @@ import Tool from './lib/tool.js'
 import { editItem, newItem } from './lib/edit.js'
 import { SORTS, TODAY, DAY, dueText, emptyState, fmtDate, midnight, parseInput, statusOf, tagListOf, visible } from './lib/todo.js'
 import { getBreakMin, makeBreakRun, makeFocusRun, nextFocusRun, reviveRun } from './lib/pomo.js'
-import { getState, putState } from './lib/api'
+import { getMe, getState, putState, postLog, bindEmp } from './lib/api'
+import { bindSheet } from './lib/bind.js'
 import type { Item, State } from './lib/types'
 import Sidebar from './components/Sidebar'
 import Board from './components/Board'
@@ -13,11 +14,14 @@ import List from './components/List'
 import BigCalendar from './components/BigCalendar'
 import Progress from './components/Progress'
 import Feed from './components/Feed'
+import LogView from './components/Log'
 import Team from './components/Team'
 import Planner from './components/Planner'
 import PomoDock, { type PomoCtl } from './components/PomoDock'
 
 const store = Tool.store('todo-day', null as State | null)
+/* 动态页未读水位：上次打开「动态」的时刻，晚于它的「我提交的」完成算新动态。 */
+const readAtStore = Tool.store('feed-read-at', 0)
 const PLUS = <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
 
 /* 旧缓存/旧服务端数据没有部门员工字段：读到就补齐，避免下游到处是兜底。
@@ -30,11 +34,14 @@ const norm = (s: State | null): State | null =>
 
 export default function App() {
   const [st, setSt] = useState<State>(() => norm(store.get()) || (emptyState() as State))
-  const [view, setView] = useState('board')      // today | board | list | cal | prog | feed | team
+  const [view, setView] = useState('board')      // feed | log | today | board | list | cal | prog | team
   const [listMode, setListMode] = useState('flow') // flow | all
   const [tag, setTag] = useState('')             // '' = 全部关键字
   const [filter, setFilter] = useState('all')
   const [daySel, setDaySel] = useState(0)
+  const [me, setMe] = useState('')
+  /* 动态页已读水位（本地）：新完成的高亮与角标都以它为界。 */
+  const [feedReadAt, setFeedReadAt] = useState<number>(() => readAtStore.get())
   const themeHost = useRef<HTMLDivElement>(null)
   const filterEl = useRef<HTMLDivElement>(null)
   const modeEl = useRef<HTMLDivElement>(null)
@@ -42,6 +49,12 @@ export default function App() {
   const live = useRef(st); live.current = st
   const booted = useRef(false)
   const pushTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const bindPrompted = useRef(false)
+
+  /* 登录身份只取一次：新增任务要用它找绑定的员工。 */
+  useEffect(() => {
+    getMe().then(info => { if (info) setMe(info.username) })
+  }, [])
 
   /* 启动：先用本地缓存渲染，再从服务端拉全量覆盖，断网也能开。
      拉取前本地若有改动会被覆盖——首屏几百毫秒内编辑的概率极低，暂不处理。 */
@@ -68,6 +81,12 @@ export default function App() {
     return () => clearTimeout(pushTimer.current)
   }, [st])
   const patch = (f: (s: State) => State) => setSt(s => f({ ...s, items: s.items.slice() }))
+
+  /* 操作日志：fire-and-forget 上报，失败只告警，不阻塞本地变更。 */
+  const logOp = (action: string, item: { id?: number; t: string }, detail?: Record<string, unknown>) => {
+    postLog({ action, itemId: item.id ?? null, itemTitle: item.t, detail })
+      .catch(e => console.warn('日志上报失败:', e))
+  }
 
   /* 模式切换 seg：清单页挂载时绑定。 */
   useEffect(() => {
@@ -137,40 +156,131 @@ export default function App() {
   const allTagList = useMemo(() => [...new Set(st.items.flatMap(i => tagListOf(i)))], [st.items])
   const deptMap = useMemo(() => new Map(deptList.map(d => [d.id, d.n] as [number, string])), [deptList])
   const empMap = useMemo(() => new Map(empList.map(e => [e.id, e.n] as [number, string])), [empList])
+  /* 登录账号绑定的员工：新增任务的执行/提交员工默认值，未登录或未绑定为 0。 */
+  const boundEmpId = useMemo(
+    () => empList.find(e => e.ssoUser && e.ssoUser === me)?.id || 0, [empList, me])
 
-  /* 新建任务：弹居中面板，保存后插入。 */
-  const openNew = (preset: { status?: number; quad?: number; t?: string; due?: number } = {}) => {
-    newItem(preset, (item) => {
+  /* 「动态」未读两类：我提交的任务被完成；@我的任务有别人新留言。 */
+  const newsSub = useMemo(() => !boundEmpId ? 0 :
+    st.items.filter(i => i.subEmpId === boundEmpId && statusOf(i) === 2 && (i.at || 0) > feedReadAt).length,
+    [st.items, boundEmpId, feedReadAt])
+  const newsAt = useMemo(() => !boundEmpId ? 0 :
+    st.items.filter(i => (i.execEmpId === boundEmpId || i.empId === boundEmpId) &&
+      (i.replyList || []).some(r => r.at > feedReadAt && r.empId !== boundEmpId)).length,
+    [st.items, boundEmpId, feedReadAt])
+  /* 侧边栏一个角标：两类未读加总。 */
+  const feedNews = newsSub + newsAt
+
+  /* 已读水位只在「从动态页离开」时抬高：停留期间新完成一直高亮。
+     启动不抬水位，昨天完成的任务今早进来仍算新动态。 */
+  const prevView = useRef(view)
+  useEffect(() => {
+    const from = prevView.current
+    prevView.current = view
+    if (from !== 'feed' || view === 'feed') return
+    const ts = Date.now()
+    readAtStore.set(ts)
+    setFeedReadAt(ts)
+  }, [view])
+
+  /* 自助绑定：服务端改 emp.sso_user，成功后本地同步同一改动。
+     随后的防抖整包 PUT 与库中一致，普通用户也能过 checkPermDeptEmp。 */
+  const bindEmpTo = async (empId: number): Promise<boolean> => {
+    try {
+      const r = await bindEmp(empId)
+      patch(s => ({ ...s, empList: (s.empList || []).map(x => x.id === empId ? { ...x, ssoUser: me } : x) }))
+      logOp('bind', { id: empId, t: r.empName })
+      Tool.sound.pop(); Tool.haptic(10)
+      Kit.toast('已绑定到 ' + r.empName)
+      return true
+    } catch (e) {
+      Kit.toast(e instanceof Error ? e.message : '绑定失败')
+      return false
+    }
+  }
+
+  /* 登录后未绑定员工：自动弹一次绑定面板引导，关掉不再弹（本次加载内）。 */
+  useEffect(() => {
+    if (bindPrompted.current) return
+    if (!me || boundEmpId || !empList.some(e => !e.ssoUser)) return
+    bindPrompted.current = true
+    bindSheet({ me, empList, onBind: bindEmpTo })
+  }, [me, boundEmpId, empList])
+
+  /* 新建任务：弹居中面板，保存后插入。执行/提交员工默认取登录绑定员工。 */
+  const openNew = (preset: { status?: number; quad?: number; t?: string; due?: number; execEmpId?: number; subEmpId?: number } = {}) => {
+    newItem({ execEmpId: boundEmpId || undefined, subEmpId: boundEmpId || undefined, ...preset }, (item) => {
+      const id = live.current.nid
       patch(s => ({
         ...s,
         items: [{ ...item, id: s.nid }, ...s.items],
         nid: s.nid + 1,
       }))
+      logOp('add', { id, t: item.t })
       Tool.sound.pop(); Tool.haptic(10)
     }, { deptList, empList, allTagList })
   }
 
   /* 快速新增：动态页输入条回车即添加，不弹面板。
-     解析字段映射与 MCP addItemTodo 一致：status 0/1、done false、插到最前。 */
+     解析字段映射与 MCP addItemTodo 一致：status 0/1、done false、插到最前。
+     执行/提交员工额外取登录绑定员工，MCP 无登录身份故不设。 */
   const quickAdd = (text: string) => {
     const parsed = parseInput(text)
     if (!parsed.t) { Kit.toast('只识别到标记，没写要做什么'); return }
+    const id = live.current.nid
     patch(s => ({
       ...s,
       items: [{ id: s.nid, t: parsed.t, due: parsed.due, quad: parsed.q,
-                status: parsed.st, done: false, at: 0, tagList: parsed.tagList } as Item, ...s.items],
+                status: parsed.st, done: false, at: 0, tagList: parsed.tagList,
+                execEmpId: boundEmpId || undefined, subEmpId: boundEmpId || undefined } as Item, ...s.items],
       nid: s.nid + 1,
     }))
+    logOp('quick-add', { id, t: parsed.t })
     Tool.sound.pop(); Tool.haptic(10)
     Kit.toast('已添加')
   }
 
-  const setStatus = (id: number, sv: number) => patch(s => ({
-    ...s,
-    items: s.items.map(x => x.id === id
-      ? { ...x, status: sv as 0 | 1 | 2, done: sv === 2, at: sv === 2 ? (x.at || Date.now()) : 0 } : x),
-  }))
+  /* 动态页快速回复：留言追加到任务 replyList，随整包防抖同步；未绑定员工不留言。 */
+  const reply = (item: Item, text: string) => {
+    const t = text.trim()
+    if (!t || !boundEmpId) return
+    const msg = { id: Date.now(), empId: boundEmpId, text: t.slice(0, 500), at: Date.now() }
+    patch(s => ({
+      ...s,
+      items: s.items.map(x => x.id === item.id ? { ...x, replyList: [...(x.replyList || []), msg] } : x),
+    }))
+    logOp('reply', item, { empId: boundEmpId, text: msg.text })
+    Tool.sound.pop()
+  }
+
+  const setStatus = (id: number, sv: number) => {
+    const cur = live.current.items.find(x => x.id === id)
+    if (cur && statusOf(cur) !== sv) logOp('status', cur, { status: sv })
+    patch(s => ({
+      ...s,
+      items: s.items.map(x => x.id === id
+        ? { ...x, status: sv as 0 | 1 | 2, done: sv === 2, at: sv === 2 ? (x.at || Date.now()) : 0 } : x),
+    }))
+  }
   const toggle = (i: Item) => setStatus(i.id, statusOf(i) === 2 ? 0 : 2)
+
+  /* 改期与移象限在规划/日历/象限三处复用：日志 detail 记 from→to，展示端直接渲染。 */
+  const reschedule = (id: number, ts: number) => {
+    const cur = live.current.items.find(x => x.id === id)
+    patch(s => ({
+      ...s, items: s.items.map(x => x.id === id ? { ...x, due: ts } : x),
+    }))
+    if (cur && midnight(cur.due || 0) !== midnight(ts)) {
+      logOp('due', cur, { from: cur.due ? fmtDate(cur.due) : '', to: fmtDate(ts) })
+    }
+  }
+  const moveQuad = (id: number, q: number) => {
+    const cur = live.current.items.find(x => x.id === id)
+    patch(s => ({
+      ...s, items: s.items.map(x => x.id === id ? { ...x, quad: q as 1 | 2 | 3 | 4 } : x),
+    }))
+    if (cur && (cur.quad || 4) !== q) logOp('quad', cur, { from: cur.quad || 4, to: q })
+  }
   const renameQuad = (q: number, name: string) => patch(s => ({
     ...s, titles: { quad: { ...(s.titles?.quad || {}), [q]: name }, col: { ...(s.titles?.col || {}) } },
   }))
@@ -178,8 +288,20 @@ export default function App() {
     ...s, titles: { quad: { ...(s.titles?.quad || {}) }, col: { ...(s.titles?.col || {}), [col]: name } },
   }))
   const edit = (i: Item) => editItem(i, {
-    onSave: (next: Item) => patch(s => ({ ...s, items: s.items.map(x => x.id === next.id ? next : x) })),
-    onDelete: (dead: Item) => patch(s => ({ ...s, items: s.items.filter(x => x.id !== dead.id) })),
+    onSave: (next: Item) => {
+      const prev = live.current.items.find(x => x.id === next.id)
+      patch(s => ({ ...s, items: s.items.map(x => x.id === next.id ? next : x) }))
+      if (prev) {
+        const fieldList = ['t', 'due', 'quad', 'tagList', 'note', 'replyList', 'pomo',
+                           'deptId', 'empId', 'execEmpId', 'subEmpId']
+          .filter(f => JSON.stringify(prev[f as keyof Item]) !== JSON.stringify(next[f as keyof Item]))
+        if (fieldList.length) logOp('edit', next, { fieldList })
+      }
+    },
+    onDelete: (dead: Item) => {
+      patch(s => ({ ...s, items: s.items.filter(x => x.id !== dead.id) }))
+      logOp('delete', dead)
+    },
     deptList,
     empList,
     allTagList,
@@ -205,15 +327,21 @@ export default function App() {
       : { ...s, pomoRun: { ...r, paused: true, leftMs: Math.max(0, r.endAt - Date.now()) } }
   })
   /* 提前完成：计 1 个番茄并结束会话，任务状态由用户另行勾选。 */
-  const finishPomoEarly = () => patch(s => {
-    const r = s.pomoRun
-    if (!r || r.kind !== 'focus') return s
-    return {
-      ...s,
-      pomoRun: undefined,
-      items: s.items.map(x => x.id === r.itemId ? { ...x, pomo: (x.pomo || 0) + 1 } : x),
-    }
-  })
+  const finishPomoEarly = () => {
+    const r = live.current.pomoRun
+    if (!r || r.kind !== 'focus') return
+    const cur = live.current.items.find(x => x.id === r.itemId)
+    patch(s => {
+      const run = s.pomoRun
+      if (!run || run.kind !== 'focus') return s
+      return {
+        ...s,
+        pomoRun: undefined,
+        items: s.items.map(x => x.id === run.itemId ? { ...x, pomo: (x.pomo || 0) + 1 } : x),
+      }
+    })
+    if (cur) logOp('pomo', cur, { pomo: (cur.pomo || 0) + 1 })
+  }
   const dropPomo = () => patch(s => ({ ...s, pomoRun: undefined }))
   const nextPomo = () => patch(s => ({
     ...s, pomoRun: s.pomoRun ? nextFocusRun(s.pomoRun) : s.pomoRun,
@@ -222,11 +350,13 @@ export default function App() {
     const r = live.current.pomoRun
     if (!r) return
     if (r.kind === 'focus') {
+      const cur = live.current.items.find(x => x.id === r.itemId)
       patch(s => ({
         ...s,
         pomoRun: makeBreakRun(r),
         items: s.items.map(x => x.id === r.itemId ? { ...x, pomo: (x.pomo || 0) + 1 } : x),
       }))
+      if (cur) logOp('pomo', cur, { pomo: (cur.pomo || 0) + 1 })
       Tool.sound.win(); Tool.haptic(30)
       Kit.toast('专注完成，休息 ' + getBreakMin(r.cycle + 1) + ' 分钟')
     } else {
@@ -252,11 +382,11 @@ export default function App() {
   const pomoCtl: PomoCtl = { run: st.pomoRun, pause: togglePausePomo, finish: finishPomoEarly,
                              drop: dropPomo, next: nextPomo, end: onPhaseEnd }
 
-  const titles: Record<string, string> = { today: '规划', board: '象限', list: '清单', cal: '日历', prog: '进度', feed: '动态', team: '人员' }
+  const titles: Record<string, string> = { today: '规划', board: '象限', list: '清单', cal: '日历', prog: '进度', feed: '动态', log: '日志', team: '人员' }
 
   return (
     <div className={'app v-' + view}>
-      <Sidebar items={st.items} view={view} tag={tag}
+      <Sidebar items={st.items} view={view} tag={tag} feedNews={feedNews}
                onNav={setView} onTag={setTag} themeHost={themeHost} />
 
       <div className="main">
@@ -279,9 +409,7 @@ export default function App() {
                    onPomo={startPomo} pomoId={pomoItem?.id || 0}
                    pomo={pomoCtl} onInlineMount={reportInline}
                    onAdd={(due) => openNew({ due })}
-                   onReschedule={(id, ts) => patch(s => ({
-                     ...s, items: s.items.map(x => x.id === id ? { ...x, due: ts } : x),
-                   }))}
+                   onReschedule={reschedule}
                    onReorder={(fromId, toId) => patch(s => {
                      const from = s.items.findIndex(x => x.id === fromId)
                      const [moved] = s.items.splice(from, 1)
@@ -296,9 +424,7 @@ export default function App() {
                    onToggle={toggle} onEdit={edit}
                    onPomo={startPomo} pomoId={pomoItem?.id || 0}
                    pomo={pomoCtl} onInlineMount={reportInline}
-                   onMove={(id, q) => patch(s => ({
-                     ...s, items: s.items.map(x => x.id === id ? { ...x, quad: q as 1 | 2 | 3 | 4 } : x),
-                   }))}
+                   onMove={(id, q) => moveQuad(id, q)}
                    onRename={renameQuad}
                    onAdd={(q) => openNew({ quad: q })} />
           )}
@@ -366,9 +492,7 @@ export default function App() {
 
           {view === 'cal' && <BigCalendar items={scoped} empMap={empMap} deptMap={deptMap}
                     onEdit={edit}
-                    onReschedule={(id, ts) => patch(s => ({
-                      ...s, items: s.items.map(x => x.id === id ? { ...x, due: ts } : x),
-                    }))}
+                    onReschedule={reschedule}
                     onReorder={(fromId, toId) => patch(s => {
                       const from = s.items.findIndex(x => x.id === fromId)
                       const [moved] = s.items.splice(from, 1)
@@ -410,9 +534,13 @@ export default function App() {
                       })
                     }} />}
 
-          {view === 'feed' && <Feed items={scoped} deptList={deptList} empList={empList} empMap={empMap} deptMap={deptMap} onEdit={edit} onAdd={quickAdd} />}
+          {view === 'feed' && <Feed items={scoped} deptList={deptList} empList={empList} empMap={empMap} deptMap={deptMap}
+                    meEmpId={boundEmpId} readAt={feedReadAt} newsCount={newsSub} atNewsCount={newsAt}
+                    onEdit={edit} onAdd={quickAdd} onReply={reply} />}
 
-          {view === 'team' && <Team items={st.items} deptList={deptList} empList={empList} onPatch={patch} />}
+          {view === 'log' && <LogView />}
+
+          {view === 'team' && <Team items={st.items} deptList={deptList} empList={empList} onPatch={patch} onBind={bindEmpTo} />}
         </div>
 
       </div>

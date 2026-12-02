@@ -69,6 +69,38 @@ async function upsertState(state) {
   return state;
 }
 
+/* 自助绑定：登录人把一位未绑定员工认领到自己名下。
+   不走整包 PUT：普通用户无权整包改 empList（见 route/state.js 的 checkPermDeptEmp）。
+   返回结果码，错误文案由路由层组装。 */
+async function bindEmpSso({ empId, ssoUser }) {
+  const state = await loadState();
+  const empList = (state && state.empList) || [];
+  const emp = empList.find(e => e.id === empId);
+  if (!emp) return { code: 'emp-missing' };
+  if (emp.ssoUser === ssoUser) return { code: 'ok', empName: emp.n };
+  if (emp.ssoUser) return { code: 'emp-taken' };
+  const bound = empList.find(e => e.ssoUser === ssoUser);
+  if (bound) return { code: 'user-bound', empName: bound.n };
+
+  const pool = getPool();
+  const [cnt] = await pool.query('SELECT COUNT(*) AS c FROM emp');
+  if (cnt[0].c > 0) {
+    /* 条件更新兜底并发：两人同时认领同一员工，只有一个 affectedRows = 1。 */
+    const [res] = await pool.query(
+      "UPDATE emp SET sso_user = ? WHERE id = ? AND (sso_user IS NULL OR sso_user = '')",
+      [ssoUser, empId]
+    );
+    if (res.affectedRows === 0) return { code: 'emp-taken' };
+  } else {
+    /* 老库未迁移（emp 表空、列表还在 payload）：整包写回，顺带完成迁移。 */
+    await upsertState({
+      ...state,
+      empList: empList.map(e => (e.id === empId ? { ...e, ssoUser } : e)),
+    });
+  }
+  return { code: 'ok', empName: emp.n };
+}
+
 /* 老库把部门员工内嵌在 payload：两表皆空且 payload 带列表时搬一次，幂等。 */
 async function migrateLegacyDeptEmp() {
   const pool = getPool();
@@ -106,4 +138,4 @@ async function migrateLegacyDeptEmp() {
   }
 }
 
-module.exports = { loadState, upsertState, migrateLegacyDeptEmp };
+module.exports = { loadState, upsertState, migrateLegacyDeptEmp, bindEmpSso };

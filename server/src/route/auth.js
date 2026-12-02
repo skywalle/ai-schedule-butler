@@ -3,6 +3,8 @@
 const { Issuer, generators } = require('openid-client');
 const { getAuthConfig } = require('../config');
 const { createSession, getSession, deleteSession } = require('../repo/session');
+const { ensureUser, getInfoUser } = require('../repo/user');
+const { bindEmpSso } = require('../repo/state');
 
 const SESSION_COOKIE = 'sid';
 /* 登录事务临时态（state → nonce/PKCE）只放内存：进程重启只会让登录到一半的人重试一次。 */
@@ -95,6 +97,7 @@ module.exports = async function routeAuth(app) {
     if (!username) {
       return reply.code(502).send({ error: '群晖未返回用户名' });
     }
+    await ensureUser(String(username));
     const token = await createSession(String(username), cfg.sessionTtlHours);
     reply.setCookie(SESSION_COOKIE, token, cookieOpts(cfg));
     return reply.redirect('/');
@@ -103,25 +106,79 @@ module.exports = async function routeAuth(app) {
   app.get('/api/auth/logout', async (req, reply) => {
     await deleteSession(req.cookies[SESSION_COOKIE]);
     reply.clearCookie(SESSION_COOKIE, { path: '/' });
-    return reply.redirect('/');
+    /* 只删本地会话不够：群晖 SSO 会话还在，守卫会把人自动登录回去。
+       所以再跳群晖登出端点，把 SSO 会话一起杀掉。 */
+    try {
+      const client = await getClient(cfg);
+      return reply.redirect(getLogoutTarget(client, cfg.redirectUri));
+    } catch (e) {
+      req.log.warn({ err: e }, '群晖登出端点不可用，仅退出本地会话');
+      return reply.redirect('/api/auth/logged-out');
+    }
+  });
+
+  /* 退出后的落地页：明确告诉用户已退出，避免立刻被守卫带去登录框。 */
+  app.get('/api/auth/logged-out', async (req, reply) => {
+    reply.type('text/html; charset=utf-8');
+    return '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+      + '<meta name="viewport" content="width=device-width,initial-scale=1">'
+      + '<title>已退出登录</title></head>'
+      + '<body style="margin:0;min-height:100vh;display:grid;place-items:center;'
+      + 'font-family:system-ui,sans-serif;background:#f5f5f4;color:#1c1917">'
+      + '<div style="text-align:center">'
+      + '<p style="font-size:18px;margin:0 0 16px">已退出登录</p>'
+      + '<a href="/api/auth/login" style="color:#b3402c">重新登录</a>'
+      + '</div></body></html>';
   });
 
   app.get('/api/auth/me', async (req, reply) => {
     const session = await getSession(req.cookies[SESSION_COOKIE]);
     if (!session) return reply.code(401).send({ error: '未登录' });
-    return { username: session.username };
+    const user = await getInfoUser(session.username);
+    return { username: session.username, role: user ? user.role : 'user' };
+  });
+
+  /* 自助绑定员工：登录人认领一位未绑定员工。guard 已保证登录，req.authUser 即本人。 */
+  app.post('/api/auth/bind', async (req, reply) => {
+    const { empId } = req.body || {};
+    if (!Number.isSafeInteger(empId)) {
+      return reply.code(400).send({ error: 'empId 必须是安全整数' });
+    }
+    const result = await bindEmpSso({ empId, ssoUser: req.authUser });
+    if (result.code === 'ok') return { ok: true, empName: result.empName };
+    if (result.code === 'emp-taken') {
+      return reply.code(409).send({ error: '该员工已被其他账号绑定' });
+    }
+    if (result.code === 'user-bound') {
+      return reply.code(400).send({ error: '当前账号已绑定员工「' + result.empName + '」，换绑请联系管理员' });
+    }
+    return reply.code(400).send({ error: '员工不存在或已被删除' });
   });
 
 };
+
+/* 登出回跳地址由回调地址推导：同源，不用再加环境变量。 */
+function getLogoutTarget(client, redirectUri) {
+  return client.endSessionUrl({
+    post_logout_redirect_uri: new URL(redirectUri).origin + '/api/auth/logged-out',
+  });
+}
 
 /* 全局守卫须在根作用域 addHook：插件内注册只对本插件路由生效，罩不到别的路由。
    由 server.js 在注册 cookie 插件后挂到根作用域。 */
 async function guard(req, reply) {
   const url = req.raw.url || '';
-  if (url.startsWith('/api/auth/login') || url.startsWith('/api/auth/callback')) return;
+  /* 登录、回调、退出、退出落地页都不拦：拦了退出流程会拿到 401 JSON。 */
+  if (url.startsWith('/api/auth/login') || url.startsWith('/api/auth/callback')
+      || url.startsWith('/api/auth/logout') || url.startsWith('/api/auth/logged-out')) {
+    return;
+  }
   const session = await getSession(req.cookies[SESSION_COOKIE]);
   if (session) {
+    /* 角色每次请求现读：管理员改了角色立即生效，不用等会话过期。 */
+    const user = await getInfoUser(session.username);
     req.authUser = session.username;
+    req.authRole = user ? user.role : 'user';
     return;
   }
   if (url.startsWith('/api/')) {
@@ -131,3 +188,4 @@ async function guard(req, reply) {
 }
 
 module.exports.guard = guard;
+module.exports.getLogoutTarget = getLogoutTarget;

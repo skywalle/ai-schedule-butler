@@ -16,7 +16,9 @@ const { getServerConfig, getAuthConfig } = require('./config');
 const { initSchema } = require('./db');
 const { migrateLegacyDeptEmp } = require('./repo/state');
 const routeState = require('./route/state');
+const routeOpLog = require('./route/op-log');
 const routeAuth = require('./route/auth');
+const routeUser = require('./route/user');
 
 async function main() {
   const cfg = getServerConfig();
@@ -32,8 +34,10 @@ async function main() {
     await app.register(fastifyCookie);
     app.addHook('onRequest', routeAuth.guard);
     await app.register(routeAuth);
+    await app.register(routeUser);
   }
   await app.register(routeState);
+  await app.register(routeOpLog);
 
   /* 生产模式一个进程同时供 API 与页面：存在 dist 就托管前端产物。 */
   const dist = path.resolve(__dirname, '../../dist');

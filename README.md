@@ -1,6 +1,6 @@
 # AI日程大管家
 
-自然语言录入的全栈待办清单 + 日程管理工具，中文界面。它提供七个视图：规划页、四象限看板、双模式清单、月历、进度统计、完成动态、人员管理；还内置番茄钟与节假日标注。数据落在服务端 MariaDB，浏览器 localStorage 只作离线缓存。任何设备打开同一地址，看到的是同一份清单。
+自然语言录入的全栈待办清单 + 日程管理工具，中文界面。它提供八个视图：动态、操作日志、规划页、四象限看板、双模式清单、月历、进度统计、人员管理；还内置番茄钟与节假日标注。数据落在服务端 MariaDB，浏览器 localStorage 只作离线缓存。任何设备打开同一地址，看到的是同一份清单。
 
 同时内置 MCP 服务，让 AI 助手可以直接帮你管理待办。
 
@@ -15,7 +15,9 @@
 - **完成动态**：按时间线展示谁完成了哪件任务，以及相对到期日提前 / 逾期几天
 - **番茄钟**：25 分钟专注、5 分钟休息、每 4 个一轮长休；会话随整状态同步，刷新与换标签页可续跑；卡片内嵌与悬浮坞两种形态
 - **进度统计**：四项计数、近 7 天柱图、18 周完成热力格
-- **团队管理**：部门与员工的增删改，任务可指派到部门与员工；员工可绑定群晖 SSO 用户名
+- **团队管理**：部门与员工的增删改，任务可指派到部门与员工；员工可自助绑定群晖 SSO 用户名，部门员工仅管理员可改
+- **用户角色**：首个登录者自动成为管理员，可任免其他用户角色；普通用户只管待办
+- **操作日志**：新建、改期、改指派、番茄、留言等动作全留痕，MCP 操作单独标记，日志页可查可筛
 - **导出**：CSV 导出、Canvas 生成的完成海报
 - **明暗双主题**：暖白纸底 + 墨绿强调色，深色为暖黑，默认跟随系统
 - **MCP 接入**：AI 助手通过 MCP 协议直接读写待办
@@ -100,7 +102,8 @@ npm run dev:server  # 后端 Fastify，node --watch 自动重启
 2. SSO Server → 应用程序 → 添加：类型选 OpenID Connect，Redirect URI 填 `https://你的应用地址/api/auth/callback`。
 3. 复制应用的 Client ID / Client Secret；Service 页面复制 Well-known URL。
 4. 服务端配好上表五个 `AUTH_*` / `OIDC_*` 变量并重启。未登录访问会被重定向到群晖登录页，授权后回到应用。
-5. 应用本身不存密码，只记群晖用户名与会话；登出访问 `/api/auth/logout`。
+5. 应用本身不存密码，只记群晖用户名与会话；登出访问 `/api/auth/logout`，删本地会话后落到「已退出」页。
+   IdP 若支持 OIDC 登出端点（`end_session_endpoint`）会连带注销 SSO 会话；群晖 SSO 目前不支持该端点，退出后群晖 SSO 会话仍在，重新登录免密。
 
 注意：
 
@@ -108,6 +111,7 @@ npm run dev:server  # 后端 Fastify，node --watch 自动重启
 - 群晖地址用 IP 时 OIDC 仍走 HTTPS（5001 端口）。Node 默认拒绝自签证书，登录会报 `self-signed certificate`。解法：给 NAS 配域名并申请证书（推荐），或导出群晖证书后设 `NODE_EXTRA_CA_CERTS=/path/to/synology.pem`。
 - 本功能只做登录门禁，所有登录用户共享同一份数据。
 - 人员管理页可把群晖 SSO 用户名绑到员工：登录用户名与员工 `ssoUser` 字段一一对应，一个用户名只能绑一个员工。
+- 登录后未绑定员工会自动弹出绑定面板，从「未绑定员工」中选一个确认即完成绑定（`POST /api/auth/bind`，普通用户也可自助，不受整包 PUT 的管理员限制）；人员页员工区的「添加绑定」按钮是同一入口。
 
 ### 辅助脚本
 
@@ -127,8 +131,13 @@ node scripts/import-super-productivity.mjs <备份.json> [--dry]   # 导入 Supe
 | PUT | `/api/state` | 整体保存状态；校验失败返回 400 与字段级错误 |
 | GET | `/api/auth/login` | 重定向到群晖登录页（AUTH_ENABLED 时才注册） |
 | GET | `/api/auth/callback` | 群晖登录回调，建立会话后跳回首页 |
-| GET | `/api/auth/logout` | 销毁会话并跳回首页 |
-| GET | `/api/auth/me` | 返回当前登录用户名，未登录 401 |
+| GET | `/api/auth/logout` | 销毁本地会话；IdP 支持登出端点则连带注销，否则落「已退出」页 |
+| GET | `/api/auth/logged-out` | 退出后的落地页，含重新登录入口 |
+| GET | `/api/auth/me` | 返回当前登录用户名与角色，未登录 401 |
+| POST | `/api/auth/bind` | 自助绑定：登录人认领一位未绑定员工（认证开启时） |
+| GET / PATCH | `/api/user` | 用户角色列表 / 任免角色，仅管理员（认证开启时） |
+| POST | `/api/log` | 前端操作上报，只收白名单动作 |
+| GET | `/api/log` | 读取操作日志，支持动作、条目过滤与分页 |
 
 前端同步策略：启动先读 localStorage 立即渲染，再从服务端拉全量覆盖；此后每次变更先落本地缓存，再防抖 500ms 推送服务端；推送失败提示并保持本地。
 
@@ -171,7 +180,7 @@ src/
   main.tsx              React 挂载
   App.tsx               壳：侧边栏、视图切换、同步逻辑、导出
   components/           Sidebar / Planner / Board / Kanban / List /
-                        BigCalendar / Progress / Feed / Team / PomoDock
+                        BigCalendar / Progress / Feed / Team / PomoDock / Log
   lib/
     api.ts              服务端状态同步客户端
     todo.js             纯逻辑：上海时区日期换算、解析、分桶、种子数据
@@ -191,12 +200,17 @@ server/                 Fastify 后端（CommonJS）
   src/config.js         环境变量配置（带默认值）
   src/common.js         toSafeInt、formatLocalDateTime（luxon，上海时区）
   src/db.js             连接池 + 幂等建表
-  src/repo/state.js     loadState / upsertState
+  src/repo/state.js     loadState / upsertState、bindEmpSso 自助绑定
   src/repo/session.js   登录会话（token 存 sha256 摘要）
-  src/route/state.js    /api 路由 + 入参校验
+  src/repo/user.js      用户角色（app_user 表，首登兜底 admin）
+  src/repo/op-log.js    操作日志（op_log 表，动作白名单）
+  src/route/state.js    /api 路由 + 入参校验；部门员工字段仅管理员可整包改
   src/route/auth.js     群晖 OIDC 登录 + 访问守卫
+  src/route/user.js     用户角色管理，仅管理员（认证开启时注册）
+  src/route/op-log.js   日志上报与读取
   src/mcp/              MCP 服务（stdio）
   src/server.js         入口，托管 dist/
+  test/                 node:test 用例（npm test）
 public/fonts/           Geist 字体
 ```
 

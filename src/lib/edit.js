@@ -103,12 +103,13 @@ function tagInput({ initialTagList = [], allTagList = [] }){
 }
 
 /* 通用任务面板：编辑已有任务或新建任务共用。
-   preset: { status?, quad?, t?, due? } — 新建时的默认值。 */
+   preset: { status?, quad?, t?, due?, execEmpId?, subEmpId? } — 新建时的默认值。 */
 export function taskSheet({ title, item, preset = {}, deptList = [], empList = [], allTagList = [], onSave, onDelete }){
   const isNew = !item;
   const base = item || {
     id: 0, t: preset.t || '', due: preset.due || 0,
     tagList: preset.tagList || [], quad: preset.quad ?? 4, status: preset.status ?? 0, done: false,
+    execEmpId: preset.execEmpId, subEmpId: preset.subEmpId,
   };
 
   const b = T.el('div');
@@ -348,10 +349,10 @@ export function editItem(i, { onSave, onDelete, deptList, empList, allTagList })
   taskSheet({ title:'编辑任务', item:i, onSave, onDelete, deptList, empList, allTagList });
 }
 
-/* 新建入口：preset 指定默认状态/象限，raw 预填内容。
+/* 新建入口：preset 指定默认状态/象限/执行员工/提交员工，raw 预填内容。
    opt 携带部门/员工主数据，用于面板里的指派选择。 */
 /**
- * @param {object} preset
+ * @param {{ status?: number, quad?: number, t?: string, due?: number, execEmpId?: number, subEmpId?: number }} preset
  * @param {(item: any) => void} onSave
  * @param {{ deptList?: { id: number, n: string }[], empList?: { id: number, n: string, deptId: number }[], allTagList?: string[] }} [opt]
  */

@@ -41,6 +41,14 @@ async function initSchema() {
       expire_at DATETIME NOT NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`;
   await getPool().query(sessionSql);
+  /* 用户角色表：role 只有 admin/user，登录时自动登记，首个用户兜底成 admin。 */
+  const userSql = `
+    CREATE TABLE IF NOT EXISTS app_user (
+      username VARCHAR(128) PRIMARY KEY,
+      role VARCHAR(16) NOT NULL DEFAULT 'user',
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`;
+  await getPool().query(userSql);
   /* 部门与员工独立成表：id 由前端 nid 发号，不用自增；sso_user 唯一，NULL 为未绑定。 */
   const deptSql = `
     CREATE TABLE IF NOT EXISTS dept (
@@ -58,6 +66,20 @@ async function initSchema() {
       CONSTRAINT fk_emp_dept FOREIGN KEY (dept_id) REFERENCES dept (id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`;
   await getPool().query(empSql);
+  /* 操作日志：谁在何时对哪个任务做了什么。时间存上海 wall-clock，与全局约定一致。 */
+  const opLogSql = `
+    CREATE TABLE IF NOT EXISTS op_log (
+      id BIGINT PRIMARY KEY AUTO_INCREMENT,
+      at DATETIME NOT NULL,
+      actor VARCHAR(128) NULL,
+      action VARCHAR(32) NOT NULL,
+      item_id BIGINT NULL,
+      item_title VARCHAR(512) NOT NULL DEFAULT '',
+      detail JSON NULL,
+      KEY idx_op_log_at (at),
+      KEY idx_op_log_item (item_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`;
+  await getPool().query(opLogSql);
   await getPool().query(sql);
 }
 

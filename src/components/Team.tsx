@@ -1,6 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Kit from '../lib/kit.js'
 import Tool from '../lib/tool.js'
+import { getMe, getListUser, setRoleUser } from '../lib/api'
+import type { UserRole } from '../lib/api'
+import { bindSheet } from '../lib/bind.js'
 import { statusOf } from '../lib/todo.js'
 import { gcolor } from './Sidebar'
 import type { Dept, Emp, Item, State } from '../lib/types'
@@ -31,15 +34,40 @@ function SsoBind({ emp, onPatch }: { emp: Emp; onPatch: (f: (s: State) => State)
 
 /* 部门与员工管理：所有改动直接 patch 全站状态，随整包同步落库。
    删除部门级联删除其员工，并清除任务上的相关指派。 */
-export default function Team({ items, deptList, empList, onPatch }: {
+export default function Team({ items, deptList, empList, onPatch, onBind }: {
   items: Item[]
   deptList: Dept[]
   empList: Emp[]
   onPatch: (f: (s: State) => State) => void
+  onBind: (empId: number) => Promise<boolean>
 }) {
   const [deptName, setDeptName] = useState('')
   const [empName, setEmpName] = useState('')
   const [empDept, setEmpDept] = useState(0)
+  /* 角色：未开认证时 getMe 返回 null，按管理员对待，行为与加角色前一致。 */
+  const [role, setRole] = useState('admin')
+  const [me, setMe] = useState('')
+  const [userList, setUserList] = useState<UserRole[]>([])
+  const isAdmin = role === 'admin'
+
+  useEffect(() => {
+    getMe().then(info => { if (info) { setRole(info.role); setMe(info.username) } })
+  }, [])
+  useEffect(() => {
+    if (!isAdmin) return
+    getListUser().then(r => setUserList(r.userList)).catch(() => {})
+  }, [isAdmin])
+
+  const changeRole = async (u: UserRole) => {
+    const next = u.role === 'admin' ? 'user' : 'admin'
+    try {
+      await setRoleUser(u.username, next)
+      setUserList(list => list.map(x => x.username === u.username ? { ...x, role: next } : x))
+      Kit.toast('已更新角色')
+    } catch (e) {
+      Kit.toast(e instanceof Error ? e.message : '更新失败')
+    }
+  }
 
   const empOf = (id?: number) => empList.find(e => e.id === id)
   /* 任务的归属部门：优先看员工所在部门，否则看直接挂的部门。 */
@@ -125,33 +153,46 @@ export default function Team({ items, deptList, empList, onPatch }: {
     <div className="team2">
       <div className="team-main">
         <div className="grouphead"><span>部门</span><b>{deptList.length + ' 个'}</b></div>
-        <div className="team-add">
-          <input value={deptName} placeholder="新部门名称，如：技术部"
-                 onChange={e => setDeptName(e.target.value)}
-                 onKeyDown={e => e.key === 'Enter' && addDept()} />
-          <button className="btn primary" onClick={addDept}>添加</button>
-        </div>
-        {!deptList.length && <div className="team-empty">还没有部门，先添加一个。</div>}
+        {isAdmin && (
+          <div className="team-add">
+            <input value={deptName} placeholder="新部门名称，如：技术部"
+                   onChange={e => setDeptName(e.target.value)}
+                   onKeyDown={e => e.key === 'Enter' && addDept()} />
+            <button className="btn primary" onClick={addDept}>添加</button>
+          </div>
+        )}
+        {!deptList.length && <div className="team-empty">还没有部门{isAdmin ? '，先添加一个' : ''}。</div>}
         {deptList.map(d => (
           <div className="trow" key={d.id}>
             <i className="gdot" style={{ background: gcolor(d.n) }} />
             <span className="tnm">{d.n}</span>
             <i className="cnt">{empList.filter(e => e.deptId === d.id).length + ' 人'}</i>
-            <span className="tacts">
-              <button className="miniib" title="重命名" onClick={() => renameDept(d)}>{PEN}</button>
-              <button className="miniib" title="删除" onClick={() => delDept(d)}>{X}</button>
-            </span>
+            {isAdmin && (
+              <span className="tacts">
+                <button className="miniib" title="重命名" onClick={() => renameDept(d)}>{PEN}</button>
+                <button className="miniib" title="删除" onClick={() => delDept(d)}>{X}</button>
+              </span>
+            )}
           </div>
         ))}
 
         <div className="grouphead"><span>员工</span><b>{empList.length + ' 人'}</b></div>
-        <div className="team-add">
-          <input value={empName} placeholder="新员工姓名"
-                 onChange={e => setEmpName(e.target.value)}
-                 onKeyDown={e => e.key === 'Enter' && addEmp()} />
-          <button className="btn primary" onClick={addEmp}>添加</button>
-        </div>
-        {!!deptList.length && (
+        {me && !empList.some(e => e.ssoUser === me) && empList.some(e => !e.ssoUser) && (
+          <div className="bindbar">
+            <span>当前账号未绑定员工</span>
+            <button className="btn primary"
+                    onClick={() => bindSheet({ me, empList, onBind })}>添加绑定</button>
+          </div>
+        )}
+        {isAdmin && (
+          <div className="team-add">
+            <input value={empName} placeholder="新员工姓名"
+                   onChange={e => setEmpName(e.target.value)}
+                   onKeyDown={e => e.key === 'Enter' && addEmp()} />
+            <button className="btn primary" onClick={addEmp}>添加</button>
+          </div>
+        )}
+        {isAdmin && !!deptList.length && (
           <div className="chiprow team-depts">
             {deptList.map(d => (
               <button key={d.id} className={'chip' + (empDept === d.id ? ' on' : '')}
@@ -164,16 +205,26 @@ export default function Team({ items, deptList, empList, onPatch }: {
         {empList.map(e => (
           <div className="trow" key={e.id}>
             <span className="tnm">{e.n}</span>
-            <SsoBind key={e.id + ':' + (e.ssoUser || '')} emp={e} onPatch={onPatch} />
-            <span className="tdept">
-              {deptList.map(d => (
-                <button key={d.id} className={'chip' + (e.deptId === d.id ? ' on' : '')}
-                        onClick={() => moveEmp(e, d.id)}>{d.n}</button>
-              ))}
-            </span>
-            <span className="tacts">
-              <button className="miniib" title="删除" onClick={() => delEmp(e)}>{X}</button>
-            </span>
+            {isAdmin ? (
+              <SsoBind key={e.id + ':' + (e.ssoUser || '')} emp={e} onPatch={onPatch} />
+            ) : (
+              <span className="tssorole">{e.ssoUser || ''}</span>
+            )}
+            {isAdmin ? (
+              <span className="tdept">
+                {deptList.map(d => (
+                  <button key={d.id} className={'chip' + (e.deptId === d.id ? ' on' : '')}
+                          onClick={() => moveEmp(e, d.id)}>{d.n}</button>
+                ))}
+              </span>
+            ) : (
+              <span className="tdept ro">{(deptList.find(d => d.id === e.deptId) || {}).n || ''}</span>
+            )}
+            {isAdmin && (
+              <span className="tacts">
+                <button className="miniib" title="删除" onClick={() => delEmp(e)}>{X}</button>
+              </span>
+            )}
           </div>
         ))}
       </div>
@@ -210,6 +261,25 @@ export default function Team({ items, deptList, empList, onPatch }: {
             )
           })}
         </div>
+
+        {isAdmin && !!userList.length && (
+          <>
+            <div className="grouphead"><span>用户角色</span></div>
+            <div className="glist">
+              {userList.map(u => (
+                <div className="grow" key={u.username}>
+                  <span className="nm wide">{u.username}</span>
+                  <span className="bar" />
+                  <button className={'chip' + (u.role === 'admin' ? ' on' : '')}
+                          title="点击切换角色"
+                          onClick={() => changeRole(u)}>
+                    {u.role === 'admin' ? '管理员' : '普通用户'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
       </aside>
     </div>
   )

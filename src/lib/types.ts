@@ -16,8 +16,19 @@ export interface Item {
   done: boolean
   at?: number
   note?: string
+  /** 留言列表：动态页快速回复产生，随任务整包同步。 */
+  replyList?: Reply[]
   /** 已完成番茄数。 */
   pomo?: number
+}
+
+/** 一条任务留言：谁、说什么、何时。 */
+export interface Reply {
+  id: number
+  /** 留言员工 id；0 表示入口未绑定身份。 */
+  empId: number
+  text: string
+  at: number
 }
 
 /** 全局唯一的番茄钟会话：存进整状态，刷新与换标签页可续跑。 */
