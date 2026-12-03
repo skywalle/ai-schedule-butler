@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import { DAY, TODAY, dueText, fmtDate, fmtDayCn, fmtTime, midnight, statusOf, tagListOf } from '../lib/todo.js'
+import { DAY, TODAY, dueText, fmtDate, fmtTime, midnight, statusOf } from '../lib/todo.js'
 import { gcolor } from './Sidebar'
 import type { Dept, Emp, Item, Reply } from '../lib/types'
 
@@ -11,7 +11,6 @@ const TOMATO = (
   </svg>
 )
 const PLUS = <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
-const CHAT = <svg viewBox="0 0 24 24"><path d="M21 11.5a8.5 8.5 0 0 1-12.4 7.5L4 20.5l1.2-4.2A8.5 8.5 0 1 1 21 11.5z" /></svg>
 
 /* 一条完成动态：谁、哪件、完成当天、完成质量（相对到期日提前/逾期几天）。 */
 interface Ev {
@@ -158,14 +157,13 @@ function FollowCard({ item, lead, doneText, fresh, meEmpId, readAt, empMap, onEd
   )
 }
 
-/* 动态页：全部 = 部门/个人的完成时间线；@我的 = 执行或归属是我的任务；
-   我提交的 = 我交出去的任务。完成流只认带完成时刻的已完成项，新的在最上面。 */
-export default function Feed({ items, deptList, empList, empMap, deptMap, meEmpId, readAt, newsCount, atNewsCount, onEdit, onAdd, onReply, onToggle }: {
+/* 动态页：全部 = 部门/个人的未完成事项流；@我的 = 执行或归属是我的任务；
+   我提交的 = 我交出去的任务。已完成的事项不进主流，由中栏已完成清单承接。 */
+export default function Feed({ items, deptList, empList, empMap, meEmpId, readAt, newsCount, atNewsCount, onEdit, onAdd, onReply, onToggle }: {
   items: Item[]
   deptList: Dept[]
   empList: Emp[]
   empMap: Map<number, string>
-  deptMap: Map<number, string>
   /** 当前登录绑定的员工 id，0 = 未绑定：@我的 / 我提交的与快速回复都不可用。 */
   meEmpId: number
   /** 已读水位：完成时刻或留言时刻晚于它的算「新」。 */
@@ -184,8 +182,6 @@ export default function Feed({ items, deptList, empList, empMap, deptMap, meEmpI
   const [tab, setTab] = useState<'all' | 'mine'>('all')
   /* 筛选条件：全部 / 某个部门 / 某个员工，同一时刻只生效一个。 */
   const [filter, setFilter] = useState<Filter>({ kind: 'all' })
-  /* 全部流里展开详情的任务 id：点击行展开备注与留言，再点收起。 */
-  const [openId, setOpenId] = useState(0)
 
   /* 页内快速录入：提交走原生 form，IME 组字中的回车被浏览器吞掉，不会误提交。 */
   const [text, setText] = useState('')
@@ -200,35 +196,29 @@ export default function Feed({ items, deptList, empList, empMap, deptMap, meEmpI
 
   const evList = useMemo<Ev[]>(() => {
     const list = items.filter(i => statusOf(i) === 2 && i.at).map(i => {
-      const who = i.empId ? empMap.get(i.empId) || '未指派'
-        : i.deptId ? deptMap.get(i.deptId) || '未指派' : '未指派'
-      return { item: i, who, empId: i.empId || 0,
+      /* 完成人行只显示人名：执行员工优先，归属员工兜底；不再回退到部门名。 */
+      const pid = i.execEmpId || i.empId || 0
+      const who = pid ? empMap.get(pid) || '未指派' : '未指派'
+      return { item: i, who, empId: pid,
         day: midnight(i.at!), diff: i.due ? (midnight(i.at!) - midnight(i.due)) / DAY : NaN }
     })
     list.sort((a, b) => b.item.at! - a.item.at!)
     return list
-  }, [items, empMap, deptMap])
+  }, [items, empMap])
 
   /* 员工 id → 部门 id：部门筛选要把执行员工属于该部门的任务也算进去。 */
   const empDeptMap = useMemo(() => new Map(empList.map(e => [e.id, e.deptId] as [number, number])), [empList])
 
-  /* 命中规则：部门筛选用任务的直派部门或其执行员工所属部门；员工筛选用任务执行人。 */
-  const shown = useMemo(() => {
-    if (filter.kind === 'dept') return evList.filter(e => e.item.deptId === filter.id || empDeptMap.get(e.empId) === filter.id)
-    if (filter.kind === 'emp') return evList.filter(e => e.empId === filter.id)
-    return evList
-  }, [evList, filter, empDeptMap])
-
-  /* 按完成当天分组；evList 已按时刻倒序，Map 插入序即组序。 */
-  const dayGroupList = useMemo(() => {
-    const m = new Map<number, Ev[]>()
-    for (const e of shown) {
-      const arr = m.get(e.day) || []
-      arr.push(e)
-      m.set(e.day, arr)
-    }
-    return [...m.entries()]
-  }, [shown])
+  /* 全部动态 = 所有未完成事项：完成的不进主流（中栏已完成清单负责）。
+     命中规则：部门筛选用直派部门或执行/归属员工所属部门；员工筛选用执行或归属人。
+     排序按到期日升序，逾期自然靠前，没排期的在最后。 */
+  const openList = useMemo(() => {
+    const pidOf = (i: Item) => i.execEmpId || i.empId || 0
+    let v = items.filter(i => statusOf(i) !== 2)
+    if (filter.kind === 'dept') v = v.filter(i => i.deptId === filter.id || empDeptMap.get(pidOf(i)) === filter.id)
+    if (filter.kind === 'emp') v = v.filter(i => pidOf(i) === filter.id)
+    return v.slice().sort((a, b) => (a.due || 9e15) - (b.due || 9e15))
+  }, [items, filter, empDeptMap])
 
   /* 近 7 天完成榜：按人聚合，条长按最高值拉满。 */
   const rankList = useMemo(() => {
@@ -285,9 +275,6 @@ export default function Feed({ items, deptList, empList, empMap, deptMap, meEmpI
   const freshReply = (i: Item) =>
     (i.replyList || []).some(r => r.at > readAt && r.empId !== meEmpId)
 
-  const dayLabel = (d: number) =>
-    d === TODAY ? '今天' : d === TODAY - DAY ? '昨天' : fmtDayCn(d)
-
   /* 录入条常驻在动态流上方，空清单时也能直接添加。 */
   return (
     <div className="feed2">
@@ -302,7 +289,7 @@ export default function Feed({ items, deptList, empList, empMap, deptMap, meEmpI
 
         <div className="chiprow feed-filter">
           <button className={'chip' + (tab === 'all' ? ' on' : '')}
-                  onClick={() => { setTab('all'); setOpenId(0) }}>全部动态</button>
+                  onClick={() => setTab('all')}>全部动态</button>
           <button className={'chip' + (tab === 'mine' ? ' on' : '')} onClick={() => setTab('mine')}>
             我提交的
             {newsCount > 0 && <span className="fdnew">{newsCount}</span>}
@@ -311,14 +298,6 @@ export default function Feed({ items, deptList, empList, empMap, deptMap, meEmpI
 
         <div className="feed-flow">
         {tab === 'all' && <>
-        {!evList.length && (
-          <div className="empty">
-            {CHECK}
-            <div>还没有完成记录。<br />去「清单」勾掉一件事，这里就会出现第一条动态。</div>
-          </div>
-        )}
-
-        {!!evList.length && <>
         <div className="chiprow feed-filter">
           <button className={'chip' + (filter.kind === 'all' ? ' on' : '')} onClick={() => setFilter({ kind: 'all' })}>全部</button>
           {deptList.map(d => (
@@ -332,49 +311,26 @@ export default function Feed({ items, deptList, empList, empMap, deptMap, meEmpI
           ))}
         </div>
 
-        {!shown.length && <div className="feed-none">
-          {filter.kind === 'dept' ? '这个部门还没有完成记录。' : filter.kind === 'emp' ? '这个人还没有完成记录。' : '还没有完成记录。'}
+        {!openList.length && <div className="feed-none">
+          {filter.kind === 'dept' ? '这个部门没有未完成的事项。'
+            : filter.kind === 'emp' ? '这个人没有未完成的事项。'
+            : '没有未完成的事项。去「清单」看看，或添加一件新任务。'}
         </div>}
 
-        {dayGroupList.map(([d, list]) => (
-          <div key={d}>
-            <div className="grouphead feed-dayhead">
-              <span>{dayLabel(d)}</span>
-              <span className="n">{list.length + ' 件'}</span>
-            </div>
-            <div className="fdlist">
-              {list.map(e => {
-                const chatN = (e.item.replyList?.length || 0) + (noteTextOf(e.item.note) ? 1 : 0)
-                const sub = e.item.subEmpId ? empMap.get(e.item.subEmpId) || '' : ''
-                const open = openId === e.item.id
-                return (
-                  <div className="fdrow" key={e.item.id} onClick={() => setOpenId(open ? 0 : e.item.id)}>
-                    <Ava name={e.who} />
-                    <div className="fdbody">
-                      <div className="fdline">
-                        <b>{e.who}</b>
-                        <span className="fdact">完成了</span>
-                        <span className="fdt">{e.item.t}</span>
-                        {chatN > 0 && <span className="fdcmt">{CHAT}{chatN}</span>}
-                        <span className="fdtime">{fmtTime(e.item.at!)}</span>
-                      </div>
-                      <div className="meta">
-                        {badgeOfDiff(e.diff)}
-                        {stBadge(2)}
-                        {sub && sub !== e.who ? <span className="fdsub">{'由 ' + sub + ' 提交'}</span> : null}
-                        {tagListOf(e.item).map((kw: string) => <span className="tag" key={kw}>{kw}</span>)}
-                        {e.item.pomo ? (
-                          <span className="fdpomo">{TOMATO}{e.item.pomo + ' 个番茄'}</span>
-                        ) : null}
-                      </div>
-                      {open && <Detail item={e.item} empMap={empMap} meEmpId={meEmpId} onReply={onReply} onEdit={onEdit} />}
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-        ))}
+        {!!openList.length && <>
+        <div className="feed-none minestat">{openList.length + ' 件未完成'}</div>
+        {openList.map(i => {
+          /* 卡片主体人 = 执行或归属人：这件事谁在办。 */
+          const pid = i.execEmpId || i.empId || 0
+          const lead = pid ? empMap.get(pid) || '未指派' : '未指派'
+          const doneBy = pid ? empMap.get(pid) || '成员' : '我'
+          return (
+            <FollowCard key={i.id} item={i} lead={lead}
+                        doneText={doneBy + ' 于 ' + fmtAt(i.at || 0) + ' 完成'}
+                        fresh={freshReply(i)} meEmpId={meEmpId} readAt={readAt}
+                        empMap={empMap} onEdit={onEdit} onReply={onReply} />
+          )
+        })}
         </>}
         </>}
 

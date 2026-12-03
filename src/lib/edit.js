@@ -2,8 +2,9 @@
    面板居中显示，不走底部 sheet。 */
 import Kit from './kit.js';
 import Tool from './tool.js';
-import { DAY, QUADS, STATUSES, TODAY, WD, dayTs, fmtDate, quadOf, shYmd, statusOf, wdOf } from './todo.js';
+import { DAY, QUADS, STATUSES, TODAY, WD, dayTs, fmtDate, fmtTime, midnight, quadOf, shYmd, statusOf, wdOf } from './todo.js';
 import { getInfoHoliday } from './holiday';
+import { gcolor } from '../components/Sidebar';
 
 const T = Tool, K = Kit;
 
@@ -102,9 +103,56 @@ function tagInput({ initialTagList = [], allTagList = [] }){
   return { el: box, getTagList: () => tagSet.slice() };
 }
 
+/* 留言时刻：当天只给 HH:mm，跨天带 mm-dd。与动态页同一个口径。 */
+const fmtAt = ts => midnight(ts) === TODAY ? fmtTime(ts) : fmtDate(ts).slice(5) + ' ' + fmtTime(ts);
+
+/* 回复问答区：与动态页同一个 replyList 数据源。
+   面板打开后别人新留的言不会自动进来，重开面板可见。 */
+function qaPanel({ item, empList, onReply }){
+  const box = T.el('div', { class:'qa-side' });
+  box.appendChild(T.el('div', { class:'qa-head', text:'回复问答' }));
+  const thread = T.el('div', { class:'qa-thread' });
+  const msgRow = (r) => {
+    const who = (empList.find(e => e.id === r.empId) || {}).n || '成员';
+    const ava = T.el('span', { class:'qa-ava', text:who.slice(0, 1) });
+    ava.style.background = gcolor(who);
+    return T.el('div', { class:'qa-msg' }, ava,
+      T.el('span', { class:'who', text:who }),
+      T.el('span', { class:'tx', text:r.text }),
+      T.el('span', { class:'tm', text:fmtAt(r.at) }));
+  };
+  const paint = () => {
+    thread.innerHTML = '';
+    const list = item.replyList || [];
+    if (!list.length) thread.appendChild(T.el('div', { class:'qa-none', text:'还没有留言。提问和答复都放在这里。' }));
+    else list.forEach(r => thread.appendChild(msgRow(r)));
+  };
+  paint();
+  box.appendChild(thread);
+
+  const form = T.el('form', { class:'qa-input' });
+  const inp = T.el('input', { type:'text', placeholder:'快速回复…', autocomplete:'off' });
+  form.append(inp, T.el('button', { class:'chip', type:'submit', text:'发送' }));
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const t = inp.value.trim();
+    if (!t) return;
+    const msg = onReply(item, t);
+    if (!msg) return;
+    const none = thread.querySelector('.qa-none');
+    if (none) none.remove();
+    thread.appendChild(msgRow(msg));
+    thread.scrollTop = thread.scrollHeight;
+    inp.value = '';
+  };
+  box.appendChild(form);
+  return box;
+}
+
 /* 通用任务面板：编辑已有任务或新建任务共用。
-   preset: { status?, quad?, t?, due?, execEmpId?, subEmpId? } — 新建时的默认值。 */
-export function taskSheet({ title, item, preset = {}, deptList = [], empList = [], allTagList = [], onSave, onDelete }){
+   preset: { status?, quad?, t?, due?, execEmpId?, subEmpId? } — 新建时的默认值。
+   onReply 存在时（编辑态），面板右侧带回复问答区。 */
+export function taskSheet({ title, item, preset = {}, deptList = [], empList = [], allTagList = [], onSave, onDelete, onReply }){
   const isNew = !item;
   const base = item || {
     id: 0, t: preset.t || '', due: preset.due || 0,
@@ -296,10 +344,17 @@ export function taskSheet({ title, item, preset = {}, deptList = [], empList = [
   f6.append(editor, bar);
   /* 已有图片从 note HTML 里自然渲染，无需额外处理。 */
 
-  /* 左右双栏：基础字段两两成对，内容/详情跨整行。 */
+  /* 左右双栏：基础字段两两成对，内容/详情跨整行。
+     编辑态有 onReply 时，右侧再挂一栏回复问答区。 */
   const form = T.el('div', { class:'taskform' });
   form.append(f1, f2, f3, fDept, fEmp, execRow.el, subRow.el, f4, f5, f6);
-  b.appendChild(form);
+  if (!isNew && onReply) {
+    const wrap = T.el('div', { class:'taskwrap' });
+    wrap.append(form, qaPanel({ item: base, empList, onReply }));
+    b.appendChild(wrap);
+  } else {
+    b.appendChild(form);
+  }
 
   /* 编辑已有任务时才有删除按钮 */
   let delBtn = null;
@@ -340,13 +395,14 @@ export function taskSheet({ title, item, preset = {}, deptList = [], empList = [
     } }
   ]});
   sh.el.classList.add('sheet-task');
+  if (!isNew && onReply) sh.el.classList.add('has-qa');
   setTimeout(() => inp.focus(), 350);
   return sh;
 }
 
 /* 编辑入口：保持原有签名，外加部门/员工列表用于指派选择。 */
-export function editItem(i, { onSave, onDelete, deptList, empList, allTagList }){
-  taskSheet({ title:'编辑任务', item:i, onSave, onDelete, deptList, empList, allTagList });
+export function editItem(i, { onSave, onDelete, deptList, empList, allTagList, onReply }){
+  taskSheet({ title:'编辑任务', item:i, onSave, onDelete, deptList, empList, allTagList, onReply });
 }
 
 /* 新建入口：preset 指定默认状态/象限/执行员工/提交员工，raw 预填内容。

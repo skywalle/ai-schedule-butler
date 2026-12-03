@@ -268,10 +268,11 @@ export default function App() {
     Kit.toast('已添加')
   }
 
-  /* 动态页快速回复：留言追加到任务 replyList，随整包防抖同步；未绑定员工不留言。 */
+  /* 动态页/任务面板快速回复：留言追加到任务 replyList，随整包防抖同步；
+     未绑定员工不留言。返回留言对象，面板用它就地渲染。 */
   const reply = (item: Item, text: string) => {
     const t = text.trim()
-    if (!t || !boundEmpId) return
+    if (!t || !boundEmpId) return undefined
     const msg = { id: Date.now(), empId: boundEmpId, text: t.slice(0, 500), at: Date.now() }
     patch(s => ({
       ...s,
@@ -279,6 +280,7 @@ export default function App() {
     }))
     logOp('reply', item, { empId: boundEmpId, text: msg.text })
     Tool.sound.pop()
+    return msg
   }
 
   const setStatus = (id: number, sv: number) => {
@@ -318,18 +320,21 @@ export default function App() {
   const edit = (i: Item) => editItem(i, {
     onSave: (next: Item) => {
       const prev = live.current.items.find(x => x.id === next.id)
-      patch(s => ({ ...s, items: s.items.map(x => x.id === next.id ? next : x) }))
+      /* 留言以库中最新为准：面板打开期间的回复不能被表单旧快照盖掉。 */
+      const merged = prev ? { ...next, replyList: prev.replyList } : next
+      patch(s => ({ ...s, items: s.items.map(x => x.id === merged.id ? merged : x) }))
       if (prev) {
-        const fieldList = ['t', 'due', 'quad', 'tagList', 'note', 'replyList', 'pomo',
+        const fieldList = ['t', 'due', 'quad', 'tagList', 'note', 'pomo',
                            'deptId', 'empId', 'execEmpId', 'subEmpId']
-          .filter(f => JSON.stringify(prev[f as keyof Item]) !== JSON.stringify(next[f as keyof Item]))
-        if (fieldList.length) logOp('edit', next, { fieldList })
+          .filter(f => JSON.stringify(prev[f as keyof Item]) !== JSON.stringify(merged[f as keyof Item]))
+        if (fieldList.length) logOp('edit', merged, { fieldList })
       }
     },
     onDelete: (dead: Item) => {
       patch(s => ({ ...s, items: s.items.filter(x => x.id !== dead.id) }))
       logOp('delete', dead)
     },
+    onReply: reply,
     deptList,
     empList,
     allTagList,
@@ -560,7 +565,7 @@ export default function App() {
                       })
                     }} />}
 
-          {view === 'feed' && <Feed items={scoped} deptList={deptList} empList={empList} empMap={empMap} deptMap={deptMap}
+          {view === 'feed' && <Feed items={scoped} deptList={deptList} empList={empList} empMap={empMap}
                     meEmpId={boundEmpId} readAt={feedReadAt} newsCount={newsSub} atNewsCount={newsAt}
                     onEdit={edit} onAdd={quickAdd} onReply={reply} onToggle={toggle} />}
 
