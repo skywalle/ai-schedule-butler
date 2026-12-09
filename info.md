@@ -1,6 +1,6 @@
-# 待办事项 · 清单与日历
+# AI日程大管家
 
-这是一个中文单页工具站（线上会按用户 query 的语言提供对应语言版本）。已全栈化：自然语言录入的待办清单 + 月历 + 18 周完成热力格 + 统计屏 + 部门员工管理（任务可指派到部门与员工），数据存 MariaDB（Fastify 后端，见 `server/`），浏览器 localStorage 只作离线缓存。
+这是一个中文单页工具站（线上会按用户 query 的语言提供对应语言版本）。已全栈化：八个视图（动态 / 日志 / 规划 / 象限 / 清单 / 日历 / 进度 / 人员）、自然语言录入、番茄钟、节假日标注、留言与操作日志、用户角色与群晖 SSO 登录门禁，数据存 MariaDB（Fastify 后端，见 `server/`），浏览器 localStorage 只作离线缓存。地址栏路由各占 `/<id>` 路径，默认首页动态 `/feed`。
 
 ## 动手之前：先问用户
 
@@ -20,27 +20,34 @@
 ```
 index.html            入口；#root 用 display:contents，不破坏 body 的容器关系
 src/main.tsx          React 挂载（StrictMode）
-src/App.tsx           壳：顶栏、屏幕栈（清单 / 统计）、录入条、导出三件套
+src/App.tsx           壳：侧边栏、八视图切换（URL 路由）、同步逻辑、导出
 src/components/
-  Calendar.tsx        月历——同时也是日期筛选器，点一格列表就收到那一天
+  Feed.tsx            动态页：三栏（事项流 / @我的+已完成 / 统计）
+  Log.tsx             操作日志页：动作筛选、分页
+  Planner.tsx         规划页：今日待办，页内回车即添加
+  Board.tsx           四象限看板
+  Kanban.tsx          三列看板：待完成 / 进行中 / 已完成
   List.tsx            清单：逾期/今天/明天/以后分桶、勾选、pointer-events 拖拽排序
-  Heat.tsx            18 周完成热力格
-  Recap.tsx           本周读数 + 按分组进度
-  Stats.tsx           统计屏：四项计数、近 7 天柱图、分组完成度
+  BigCalendar.tsx     月历：总览、改期、节假日标注
+  Progress.tsx        进度：四项计数、7 天柱图、18 周热力格
   Team.tsx            人员页：部门与员工的增删改，任务量侧栏
   PomoDock.tsx        番茄钟悬浮坞：右下角全局计时，专注/休息回合
 src/lib/
-  api.ts             服务端同步客户端：整体拉取/整体保存
+  api.ts             服务端同步客户端：整体拉取/整体保存、日志上报、角色、绑定
+  route.ts           地址栏路由：/<id> 路径 ↔ 视图
   pomo.js            番茄钟纯逻辑：时长常量、会话工厂、刷新重算剩余
-  todo.js             纯逻辑：自然语言解析（「明天 交周报 !」「#分组」）、分桶、排序、空初始状态
-  heat.js             热力格数据：种子化历史 + 真实完成数，streak / best / recent
-  edit.js             编辑抽屉（Tool.sheet）：含部门/员工指派选择
-  kit.js              主题、分段控件、toast、种子随机、CSV、数字格式化
-  tool.js             海报（Canvas 2D）、分享链接、屏幕栈、sheet、合成音效、导出条
-  types.ts            Item / State / Dept / Emp 类型
+  todo.js            纯逻辑：自然语言解析（「明天 交周报 重要」「#分组」）、分桶、排序、空初始状态
+  holiday.ts         节假日查询：holiday-data.json 建 Map 索引
+  bind.js            自助绑定员工面板
+  heat.js            热力格数据：种子化历史 + 真实完成数，streak / best / recent
+  edit.js            编辑抽屉（Tool.sheet）：含部门/员工指派与就地回复
+  kit.js             主题、分段控件、toast、种子随机、CSV、数字格式化
+  tool.js            海报（Canvas 2D）、分享链接、屏幕栈、sheet、合成音效、导出条
+  types.ts           Item / Reply / PomoRun / State / Dept / Emp 类型
 server/               Fastify 后端（config / db / repo / route，CommonJS）
   server/src/mcp/     MCP 服务（stdio，@modelcontextprotocol/sdk），npm run mcp 启动
 src/styles/           kit.css（设计 token）→ tool.css（壳）→ app.css（本页配色与组件）
+scripts/              辅助脚本：更新放假数据、导入 Super Productivity
 public/fonts/         Geist 可变字体（正文 + 等宽）
 dist/                 已构建产物，可直接静态部署
 ```

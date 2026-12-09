@@ -238,6 +238,10 @@ public/fonts/           Geist 字体
 - [ ] 数据版本号与冲突合并
 - [ ] 真实截图与演示视频
 
+## 开发约定
+
+编码与提交约定见 [AGENTS.md](AGENTS.md)：中文常规提交格式、命名后缀（List / Map / Set）、时区锁死 Asia/Shanghai、后端 CommonJS 等。改动行为时同步更新 README 与 [project-analysis.md](project-analysis.md)。
+
 ## License
 
 [MIT](LICENSE)
