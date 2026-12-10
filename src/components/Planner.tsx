@@ -1,5 +1,5 @@
 import Tool from '../lib/tool.js'
-import { DAY, TODAY, WD, fmtDate, midnight, quadOf, statusOf, tagListOf, wdOf } from '../lib/todo.js'
+import { DAY, TODAY, fmtDate, midnight, quadOf, statusOf, tagListOf, wdOf } from '../lib/todo.js'
 import { getPomoCount } from '../lib/pomo.js'
 import { PomoInline, type PomoCtl } from './PomoDock'
 import type { Item } from '../lib/types'
@@ -167,7 +167,7 @@ export default function Planner({ items, empMap, deptMap, onToggle, onEdit, onPo
           <section key={ts} className={'pcol' + (isToday ? ' today' : '')} data-due={ts}>
             <header className="phead">
               <span className={'pico' + (isToday ? ' sun' : '')}>{SUN}</span>
-              <b>{'周' + WD[wdOf(ts)]}</b>
+              <b>{'周' + '日一二三四五六'[wdOf(ts)]}</b>
               <span className="pd">{fmtDate(ts).slice(5).replace('-', '/')}</span>
               {isToday ? <i className="ptag">今天</i> : null}
               <span className="n">{list.filter(i => statusOf(i) !== 2).length}</span>

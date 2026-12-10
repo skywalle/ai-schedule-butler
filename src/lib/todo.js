@@ -93,6 +93,16 @@ export const STATUSES = [
 export const statusOf = i => i.status ?? (i.done ? 2 : 0);
 export const cycleStatus = s => (s + 1) % 3;
 
+/* 新指派：别人交给我的未完成任务，且新建或改派时刻晚于已读水位。
+   旧数据没有 createdAt/assignAt，一律不算新指派，避免历史任务刷屏。 */
+export const isNewAssign = (i, meEmpId, readAt) => {
+  if (!meEmpId || statusOf(i) === 2) return false;
+  if (i.execEmpId !== meEmpId && i.empId !== meEmpId) return false;
+  if (i.subEmpId === meEmpId) return false;
+  const ts = Math.max(i.createdAt || 0, i.assignAt || 0);
+  return ts > readAt;
+};
+
 /* 关键字列表：旧数据只有单值 g，读取时现场兜成数组，各视图不用各自判断。 */
 export const tagListOf = i => i.tagList || (i.g ? [i.g] : []);
 

@@ -104,9 +104,10 @@ export function getListLog(query: { action?: string; limit?: number; offset?: nu
   return request<{ logList: OpLog[] }>('/log?' + param.toString())
 }
 
-export function putState(state: State) {
+export function putState(state: State, clientId?: string) {
   return request<{ ok: boolean }>('/state', {
     method: 'PUT',
+    headers: clientId ? { 'X-Client-Id': clientId } : undefined,
     body: JSON.stringify({ state }),
   })
 }

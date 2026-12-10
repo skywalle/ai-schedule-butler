@@ -5,6 +5,7 @@ const { getAuthConfig } = require('../config');
 const { createSession, getSession, deleteSession } = require('../repo/session');
 const { ensureUser, getInfoUser } = require('../repo/user');
 const { bindEmpSso } = require('../repo/state');
+const { stateHub, isLocalNotify } = require('../service/state-hub');
 
 const SESSION_COOKIE = 'sid';
 /* 登录事务临时态（state → nonce/PKCE）只放内存：进程重启只会让登录到一半的人重试一次。 */
@@ -145,7 +146,10 @@ module.exports = async function routeAuth(app) {
       return reply.code(400).send({ error: 'empId 必须是安全整数' });
     }
     const result = await bindEmpSso({ empId, ssoUser: req.authUser });
-    if (result.code === 'ok') return { ok: true, empName: result.empName };
+    if (result.code === 'ok') {
+      stateHub.notifyChange('');
+      return { ok: true, empName: result.empName };
+    }
     if (result.code === 'emp-taken') {
       return reply.code(409).send({ error: '该员工已被其他账号绑定' });
     }
@@ -171,6 +175,10 @@ async function guard(req, reply) {
   /* 登录、回调、退出、退出落地页都不拦：拦了退出流程会拿到 401 JSON。 */
   if (url.startsWith('/api/auth/login') || url.startsWith('/api/auth/callback')
       || url.startsWith('/api/auth/logout') || url.startsWith('/api/auth/logged-out')) {
+    return;
+  }
+  /* MCP 进程直连本机回环通知状态变更：不带会话，也不经反代。 */
+  if (url.startsWith('/api/state/notify') && isLocalNotify(req.ip, req.headers['x-forwarded-for'])) {
     return;
   }
   const session = await getSession(req.cookies[SESSION_COOKIE]);

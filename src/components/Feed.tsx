@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import { DAY, TODAY, dueText, fmtDate, fmtTime, midnight, statusOf } from '../lib/todo.js'
+import { DAY, TODAY, dueText, fmtDate, fmtTime, isNewAssign, midnight, statusOf } from '../lib/todo.js'
 import { gcolor } from './Sidebar'
 import type { Dept, Emp, Item, Reply } from '../lib/types'
 
@@ -58,13 +58,16 @@ function noteTextOf(note: string | undefined) {
 const fmtAt = (ts: number) =>
   midnight(ts) === TODAY ? fmtTime(ts) : fmtDate(ts).slice(5) + ' ' + fmtTime(ts)
 
-/* 展开详情：备注预览 + 留言线程 + 快速回复。文本一律走 React 文本节点，天然转义。 */
-function Detail({ item, empMap, meEmpId, onReply, onEdit }: {
+/* 展开详情：备注预览 + 留言线程 + 快速回复。底部一排小操作：快速完成 / 删除 / 打开编辑。
+   文本一律走 React 文本节点，天然转义。 */
+function Detail({ item, empMap, meEmpId, onReply, onEdit, onToggle, onDelete }: {
   item: Item
   empMap: Map<number, string>
   meEmpId: number
   onReply: (item: Item, text: string) => void
   onEdit: (i: Item) => void
+  onToggle: (i: Item) => void
+  onDelete: (i: Item) => void
 }) {
   const [text, setText] = useState('')
   const noteText = noteTextOf(item.note)
@@ -100,7 +103,16 @@ function Detail({ item, empMap, meEmpId, onReply, onEdit }: {
           <button className="chip" type="submit">发送</button>
         </form>
       ) : null}
-      <button className="fdedit" onClick={() => onEdit(item)}>打开任务详情 →</button>
+      <div className="fdactions">
+        {statusOf(item) !== 2 && (
+          <button className="chip" type="button" onClick={() => onToggle(item)}>快速完成</button>
+        )}
+        <button className="chip neg" type="button"
+                onClick={() => { if (window.confirm('删除任务「' + item.t + '」？')) onDelete(item) }}>
+          删除
+        </button>
+        <button className="fdedit" onClick={() => onEdit(item)}>打开任务详情 →</button>
+      </div>
     </div>
   )
 }
@@ -115,11 +127,13 @@ function cntStatus(list: Item[]) {
   return { open, doing, done }
 }
 
-/* 跟进卡：「我提交的」与「@我的」共用。lead = 卡片主体人（受托人或提交人）。
-   fresh = 有别人新留言：amber 高亮，提示「@到我」的未读互动。 */
-function FollowCard({ item, lead, doneText, fresh, meEmpId, readAt, empMap, onEdit, onReply }: {
+/* 跟进卡：「全部动态」「我提交的」与「@我的」共用。lead = 卡片主体人（受托人或提交人）。
+   fresh = 有别人新留言：amber 高亮；freshAssign = 别人新指派：accent 高亮。 */
+function FollowCard({ item, lead, submitter, doneText, fresh, meEmpId, readAt, empMap, onEdit, onReply, onToggle, onDelete }: {
   item: Item
   lead: string
+  /** 全部动态里主体人是执行人，额外标出提交人，一眼看出是谁发来的。 */
+  submitter?: string
   doneText: string
   fresh: boolean
   meEmpId: number
@@ -127,21 +141,26 @@ function FollowCard({ item, lead, doneText, fresh, meEmpId, readAt, empMap, onEd
   empMap: Map<number, string>
   onEdit: (i: Item) => void
   onReply: (item: Item, text: string) => void
+  onToggle: (i: Item) => void
+  onDelete: (i: Item) => void
 }) {
   const s = statusOf(item)
   const isNew = s === 2 && (item.at || 0) > readAt
+  const freshAssign = isNewAssign(item, meEmpId, readAt)
   const diff = item.due ? (midnight(item.at || 0) - midnight(item.due)) / DAY : NaN
   const lateOpen = s !== 2 && !!item.due && midnight(item.due) < TODAY
   return (
-    <div className={'fdcard' + (isNew ? ' new' : '') + (fresh ? ' fresh' : '')}>
+    <div className={'fdcard' + (isNew ? ' new' : '') + (freshAssign ? ' assign' : '') + (fresh ? ' fresh' : '')}>
       <div className="fdcard-h">
         {stBadge(s)}
         <span className="fdt" onClick={() => onEdit(item)}>{item.t}</span>
         {isNew && <span className="fdnew">新完成</span>}
+        {freshAssign && <span className="fdnew assign">新指派</span>}
         {fresh && <span className="fdnew msg">新留言</span>}
       </div>
       <div className="meta">
         <span className="fdwho"><Ava name={lead} size={18} />{lead}</span>
+        {submitter ? <span className="fdsub">{submitter + ' 提交'}</span> : null}
         {s === 2 ? (
           <>
             <span className="fdsub">{doneText}</span>
@@ -152,31 +171,34 @@ function FollowCard({ item, lead, doneText, fresh, meEmpId, readAt, empMap, onEd
         )}
         {item.pomo ? <span className="fdpomo">{TOMATO}{item.pomo + ' 个番茄'}</span> : null}
       </div>
-      <Detail item={item} empMap={empMap} meEmpId={meEmpId} onReply={onReply} onEdit={onEdit} />
+      <Detail item={item} empMap={empMap} meEmpId={meEmpId} onReply={onReply} onEdit={onEdit}
+              onToggle={onToggle} onDelete={onDelete} />
     </div>
   )
 }
 
 /* 动态页：全部 = 部门/个人的未完成事项流；@我的 = 执行或归属是我的任务；
    我提交的 = 我交出去的任务。已完成的事项不进主流，由中栏已完成清单承接。 */
-export default function Feed({ items, deptList, empList, empMap, meEmpId, readAt, newsCount, atNewsCount, onEdit, onAdd, onReply, onToggle }: {
+export default function Feed({ items, deptList, empList, empMap, meEmpId, readAt, newsCount, atNewsCount, onEdit, onAdd, onReply, onToggle, onDelete }: {
   items: Item[]
   deptList: Dept[]
   empList: Emp[]
   empMap: Map<number, string>
   /** 当前登录绑定的员工 id，0 = 未绑定：@我的 / 我提交的与快速回复都不可用。 */
   meEmpId: number
-  /** 已读水位：完成时刻或留言时刻晚于它的算「新」。 */
+  /** 已读水位：完成时刻、新指派或留言时刻晚于它的算「新」。 */
   readAt: number
   /** 我提交的任务新完成件数：「我提交的」标签与侧边栏角标共用。 */
   newsCount: number
-  /** @我的新留言任务数：「@我的」标签页角标。 */
+  /** @我的新指派与新留言任务数：中栏标题与侧边栏角标共用。 */
   atNewsCount: number
   onEdit: (i: Item) => void
   onAdd: (text: string) => void
   onReply: (item: Item, text: string) => void
   /** 右栏已完成清单的勾选框：取消完成回到待完成。 */
   onToggle: (i: Item) => void
+  /** 详情框删除按钮：confirm 后整件删除并记日志。 */
+  onDelete: (i: Item) => void
 }) {
   /* 顶部标签：全部动态 / 我提交的。@我的常驻信息流右侧的中栏。 */
   const [tab, setTab] = useState<'all' | 'mine'>('all')
@@ -324,11 +346,12 @@ export default function Feed({ items, deptList, empList, empMap, meEmpId, readAt
           const pid = i.execEmpId || i.empId || 0
           const lead = pid ? empMap.get(pid) || '未指派' : '未指派'
           const doneBy = pid ? empMap.get(pid) || '成员' : '我'
+          const submitter = i.subEmpId && i.subEmpId !== pid ? empMap.get(i.subEmpId) : undefined
           return (
-            <FollowCard key={i.id} item={i} lead={lead}
+            <FollowCard key={i.id} item={i} lead={lead} submitter={submitter}
                         doneText={doneBy + ' 于 ' + fmtAt(i.at || 0) + ' 完成'}
                         fresh={freshReply(i)} meEmpId={meEmpId} readAt={readAt}
-                        empMap={empMap} onEdit={onEdit} onReply={onReply} />
+                        empMap={empMap} onEdit={onEdit} onReply={onReply} onToggle={onToggle} onDelete={onDelete} />
           )
         })}
         </>}
@@ -354,7 +377,7 @@ export default function Feed({ items, deptList, empList, empMap, meEmpId, readAt
             <FollowCard key={i.id} item={i} lead={lead}
                         doneText={lead + ' 于 ' + fmtAt(i.at || 0) + ' 完成'}
                         fresh={freshReply(i)} meEmpId={meEmpId} readAt={readAt}
-                        empMap={empMap} onEdit={onEdit} onReply={onReply} />
+                        empMap={empMap} onEdit={onEdit} onReply={onReply} onToggle={onToggle} onDelete={onDelete} />
           )
         })}
         </>}
@@ -365,7 +388,7 @@ export default function Feed({ items, deptList, empList, empMap, meEmpId, readAt
       <div className="feed-at">
         <div className="grouphead">
           <span>@我的</span>
-          <span className="n">{atList.length + ' 件' + (atNewsCount > 0 ? ' · ' + atNewsCount + ' 新留言' : '')}</span>
+          <span className="n">{atList.length + ' 件' + (atNewsCount > 0 ? ' · ' + atNewsCount + ' 未读' : '')}</span>
         </div>
         {!meEmpId && <div className="feed-none">
           登录并绑定员工后，这里会展示指派给你的任务。
@@ -387,7 +410,7 @@ export default function Feed({ items, deptList, empList, empMap, meEmpId, readAt
             <FollowCard key={i.id} item={i} lead={lead}
                         doneText={doneBy + ' 于 ' + fmtAt(i.at || 0) + ' 完成'}
                         fresh={freshReply(i)} meEmpId={meEmpId} readAt={readAt}
-                        empMap={empMap} onEdit={onEdit} onReply={onReply} />
+                        empMap={empMap} onEdit={onEdit} onReply={onReply} onToggle={onToggle} onDelete={onDelete} />
           )
         })}
         </>}

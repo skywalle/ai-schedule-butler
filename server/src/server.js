@@ -16,7 +16,9 @@ const { getServerConfig, getAuthConfig } = require('./config');
 const { initSchema } = require('./db');
 const { migrateLegacyDeptEmp } = require('./repo/state');
 const routeState = require('./route/state');
+const routeStateEvent = require('./route/state-event');
 const routeOpLog = require('./route/op-log');
+const { stateHub } = require('./service/state-hub');
 const routeAuth = require('./route/auth');
 const routeUser = require('./route/user');
 
@@ -37,7 +39,9 @@ async function main() {
     await app.register(routeUser);
   }
   await app.register(routeState);
+  await app.register(routeStateEvent);
   await app.register(routeOpLog);
+  app.addHook('onClose', async () => { stateHub.close(); });
 
   /* 生产模式一个进程同时供 API 与页面：存在 dist 就托管前端产物。 */
   const dist = path.resolve(__dirname, '../../dist');

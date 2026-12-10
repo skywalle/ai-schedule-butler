@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Kit from './lib/kit.js'
 import Tool from './lib/tool.js'
 import { editItem, newItem } from './lib/edit.js'
-import { SORTS, TODAY, DAY, dueText, emptyState, fmtDate, midnight, parseInput, statusOf, tagListOf, visible } from './lib/todo.js'
-import { getBreakMin, makeBreakRun, makeFocusRun, nextFocusRun, reviveRun } from './lib/pomo.js'
-import { getMe, getState, putState, postLog, bindEmp } from './lib/api'
+import { SORTS, TODAY, DAY, dueText, fmtDate, isNewAssign, midnight, parseInput, statusOf, tagListOf, visible } from './lib/todo.js'
+import { getBreakMin, makeBreakRun, makeFocusRun, nextFocusRun } from './lib/pomo.js'
+import { getMe, postLog, bindEmp } from './lib/api'
+import { useStateSync } from './lib/use-state-sync'
 import { isKnownPath, pathOfView, viewOfPath } from './lib/route'
 import { bindSheet } from './lib/bind.js'
 import type { Item, State } from './lib/types'
@@ -20,23 +21,14 @@ import Team from './components/Team'
 import Planner from './components/Planner'
 import PomoDock, { type PomoCtl } from './components/PomoDock'
 
-const store = Tool.store('todo-day', null as State | null)
-/* 动态页未读水位：上次打开「动态」的时刻，晚于它的「我提交的」完成算新动态。 */
+/* 动态页未读水位：上次离开「动态」的时刻，晚于它的完成、留言与新指派算新动态。 */
 const readAtStore = Tool.store('feed-read-at', 0)
 const PLUS = <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
 /* 视图标题：顶栏与浏览器标签页标题共用一份。 */
 const TITLES: Record<string, string> = { today: '规划', board: '象限', list: '清单', cal: '日历', prog: '进度', feed: '动态', log: '日志', team: '人员' }
 
-/* 旧缓存/旧服务端数据没有部门员工字段：读到就补齐，避免下游到处是兜底。
-   旧数据还是单值分组 g：一并迁成 tagList，关键字聚合和筛选才有数。
-   番茄钟会话按 endAt 重算剩余：整状态可能是几分钟前同步过来的。 */
-const norm = (s: State | null): State | null =>
-  s ? { deptList: [], empList: [], ...s, sort: (s.sort as string) === 'pri' ? 'manual' : s.sort,
-        pomoRun: reviveRun(s.pomoRun),
-        items: s.items.map(i => ({ ...i, tagList: i.tagList || (i.g ? [i.g] : []) })) } : s
-
 export default function App() {
-  const [st, setSt] = useState<State>(() => norm(store.get()) || (emptyState() as State))
+  const { st, live, patch } = useStateSync()
   /* 视图跟地址栏走：初始值从 URL 解析，刷新与直达链接才能落在原页面。 */
   const [view, setViewState] = useState<string>(() => viewOfPath(location.pathname))
   const [listMode, setListMode] = useState('flow') // flow | all
@@ -50,41 +42,12 @@ export default function App() {
   const filterEl = useRef<HTMLDivElement>(null)
   const modeEl = useRef<HTMLDivElement>(null)
   const acts = useRef<HTMLSpanElement>(null)
-  const live = useRef(st); live.current = st
-  const booted = useRef(false)
-  const pushTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const bindPrompted = useRef(false)
 
   /* 登录身份只取一次：新增任务要用它找绑定的员工。 */
   useEffect(() => {
     getMe().then(info => { if (info) setMe(info.username) })
   }, [])
-
-  /* 启动：先用本地缓存渲染，再从服务端拉全量覆盖，断网也能开。
-     拉取前本地若有改动会被覆盖——首屏几百毫秒内编辑的概率极低，暂不处理。 */
-  useEffect(() => {
-    let cancelled = false
-    getState().then(({ state }) => {
-      if (cancelled || !state || !Array.isArray(state.items)) return
-      const fresh = norm(state)!
-      store.set(fresh)
-      live.current = fresh
-      setSt(fresh)
-    }).catch(() => { /* 服务端不可达：保持本地缓存 */ })
-    return () => { cancelled = true }
-  }, [])
-
-  /* 每次变更先落本地缓存，再防抖 500ms 推服务端。 */
-  useEffect(() => {
-    store.set(st)
-    if (!booted.current) { booted.current = true; return }
-    clearTimeout(pushTimer.current)
-    pushTimer.current = setTimeout(() => {
-      putState(live.current).catch(() => Kit.toast('离线中，改动已存本地'))
-    }, 500)
-    return () => clearTimeout(pushTimer.current)
-  }, [st])
-  const patch = (f: (s: State) => State) => setSt(s => f({ ...s, items: s.items.slice() }))
 
   /* 切视图压一条历史记录；同视图不重复压栈，后退才不会卡在原地。 */
   const setView = (v: string) => {
@@ -188,13 +151,14 @@ export default function App() {
   const boundEmpId = useMemo(
     () => empList.find(e => e.ssoUser && e.ssoUser === me)?.id || 0, [empList, me])
 
-  /* 「动态」未读两类：我提交的任务被完成；@我的任务有别人新留言。 */
+  /* 「动态」未读两类：我提交的任务被完成；@我的任务有新指派或别人新留言。 */
   const newsSub = useMemo(() => !boundEmpId ? 0 :
     st.items.filter(i => i.subEmpId === boundEmpId && statusOf(i) === 2 && (i.at || 0) > feedReadAt).length,
     [st.items, boundEmpId, feedReadAt])
   const newsAt = useMemo(() => !boundEmpId ? 0 :
-    st.items.filter(i => (i.execEmpId === boundEmpId || i.empId === boundEmpId) &&
-      (i.replyList || []).some(r => r.at > feedReadAt && r.empId !== boundEmpId)).length,
+    st.items.filter(i => isNewAssign(i, boundEmpId, feedReadAt) ||
+      ((i.execEmpId === boundEmpId || i.empId === boundEmpId) &&
+        (i.replyList || []).some(r => r.at > feedReadAt && r.empId !== boundEmpId))).length,
     [st.items, boundEmpId, feedReadAt])
   /* 侧边栏一个角标：两类未读加总。 */
   const feedNews = newsSub + newsAt
@@ -241,7 +205,7 @@ export default function App() {
       const id = live.current.nid
       patch(s => ({
         ...s,
-        items: [{ ...item, id: s.nid }, ...s.items],
+        items: [{ ...item, id: s.nid, createdAt: Date.now() }, ...s.items],
         nid: s.nid + 1,
       }))
       logOp('add', { id, t: item.t })
@@ -260,6 +224,7 @@ export default function App() {
       ...s,
       items: [{ id: s.nid, t: parsed.t, due: parsed.due, quad: parsed.q,
                 status: parsed.st, done: false, at: 0, tagList: parsed.tagList,
+                createdAt: Date.now(),
                 execEmpId: boundEmpId || undefined, subEmpId: boundEmpId || undefined } as Item, ...s.items],
       nid: s.nid + 1,
     }))
@@ -317,23 +282,28 @@ export default function App() {
   const renameCol = (col: number, name: string) => patch(s => ({
     ...s, titles: { quad: { ...(s.titles?.quad || {}) }, col: { ...(s.titles?.col || {}), [col]: name } },
   }))
+  /* 删除任务：编辑面板与动态详情框共用同一入口，保证日志一致。 */
+  const del = (dead: Item) => {
+    patch(s => ({ ...s, items: s.items.filter(x => x.id !== dead.id) }))
+    logOp('delete', dead)
+  }
   const edit = (i: Item) => editItem(i, {
     onSave: (next: Item) => {
       const prev = live.current.items.find(x => x.id === next.id)
       /* 留言以库中最新为准：面板打开期间的回复不能被表单旧快照盖掉。 */
       const merged = prev ? { ...next, replyList: prev.replyList } : next
-      patch(s => ({ ...s, items: s.items.map(x => x.id === merged.id ? merged : x) }))
+      /* 旧任务换执行人也要触发对方的「新指派」提醒，不能只认新建时间。 */
+      const reassigned = !!prev && !!merged.execEmpId && prev.execEmpId !== merged.execEmpId
+      const stamped = reassigned ? { ...merged, assignAt: Date.now() } : merged
+      patch(s => ({ ...s, items: s.items.map(x => x.id === stamped.id ? stamped : x) }))
       if (prev) {
         const fieldList = ['t', 'due', 'quad', 'tagList', 'note', 'pomo',
                            'deptId', 'empId', 'execEmpId', 'subEmpId']
-          .filter(f => JSON.stringify(prev[f as keyof Item]) !== JSON.stringify(merged[f as keyof Item]))
-        if (fieldList.length) logOp('edit', merged, { fieldList })
+          .filter(f => JSON.stringify(prev[f as keyof Item]) !== JSON.stringify(stamped[f as keyof Item]))
+        if (fieldList.length) logOp('edit', stamped, { fieldList })
       }
     },
-    onDelete: (dead: Item) => {
-      patch(s => ({ ...s, items: s.items.filter(x => x.id !== dead.id) }))
-      logOp('delete', dead)
-    },
+    onDelete: del,
     onReply: reply,
     deptList,
     empList,
@@ -567,7 +537,7 @@ export default function App() {
 
           {view === 'feed' && <Feed items={scoped} deptList={deptList} empList={empList} empMap={empMap}
                     meEmpId={boundEmpId} readAt={feedReadAt} newsCount={newsSub} atNewsCount={newsAt}
-                    onEdit={edit} onAdd={quickAdd} onReply={reply} onToggle={toggle} />}
+                    onEdit={edit} onAdd={quickAdd} onReply={reply} onToggle={toggle} onDelete={del} />}
 
           {view === 'log' && <LogView />}
 

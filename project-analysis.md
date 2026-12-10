@@ -28,11 +28,14 @@ AI日程大管家是一个中文单页待办事项应用。它把任务管理拆
 index.html              入口；#root 用 display:contents 保持 body 容器链
 src/
   main.tsx              React 挂载（StrictMode）
-  App.tsx               壳：侧边栏、八视图切换（URL 路由）、同步逻辑、导出
+  App.tsx               壳：侧边栏、八视图切换（URL 路由）、导出
   components/           Sidebar / Planner / Board / Kanban / List /
                         BigCalendar / Progress / Feed / Team / PomoDock / Log
   lib/
     api.ts              服务端状态同步客户端（含日志上报、角色、绑定）
+    state-sync.js       整包同步纯逻辑：拉取门禁、状态比对（忽略运行中番茄钟派生毫秒）
+    state-sync.test.js  同步与新指派判断用例（node:test，npm test）
+    use-state-sync.ts   状态同步 Hook：启动拉取、防抖推送、20 秒轮询、回到前台拉取
     route.ts            地址栏路由：/<id> 路径 ↔ 视图，默认首页动态 /feed
     todo.js             纯逻辑：上海时区日期换算、解析、分桶、种子数据
     pomo.js             番茄钟纯逻辑：时长常量、番茄数、会话工厂
@@ -57,11 +60,13 @@ server/                 Fastify 后端
   src/repo/session.js   登录会话（token 存 sha256 摘要）
   src/repo/user.js      用户角色（app_user 表，首登兜底 admin）
   src/repo/op-log.js    操作日志（op_log 表，动作白名单，MCP 直写）
+  src/service/state-hub.js  进程内 SSE 广播中心：150ms 防抖、跳过唯一来源、25s 心跳
   src/route/state.js    /api 路由 + 入参校验；部门员工字段仅管理员可整包改
+  src/route/state-event.js  SSE 订阅（/api/state/event）与 MCP 本机通知（/api/state/notify）
   src/route/auth.js     群晖 OIDC 登录 + 访问守卫 + 自助绑定
   src/route/user.js     用户角色管理，仅管理员（认证开启时注册）
   src/route/op-log.js   日志上报（白名单校验）与读取（过滤 + 分页）
-  src/mcp/              MCP 服务（stdio）
+  src/mcp/              MCP 服务（stdio）+ notify.js 写库后回环通知网页服务
   src/server.js         入口，托管 dist/
   test/                 node:test 用例（npm test）
 public/fonts/           Geist 字体
@@ -85,6 +90,7 @@ Item（单条任务）：
 | status | 0-2 | 待完成 / 进行中 / 已完成 |
 | done | boolean | 冗余标记，兼容旧数据 |
 | at | number | 完成时间戳 |
+| createdAt / assignAt | number? | 创建 / 最近改派执行人的时间戳，用于动态页「新指派」提醒；旧数据可缺省 |
 | note | string | 备注 |
 | pomo | number? | 已完成番茄数 |
 | replyList | Reply[]? | 留言列表：动态页快速回复产生，随任务整包同步 |
@@ -113,7 +119,8 @@ State（全站状态）：`items` 数组 + `sort` 排序方式 + `nid` 下一个
 - **repo/op-log.js**：操作日志（op_log 表）。动作走白名单（add/quick-add/edit/delete/status/due/quad/assign/pomo/reply/bind + 8 个 mcp-*），路由层与 MCP 共用；时间锁死上海 wall-clock。
 - **repo/state.js 的 bindEmpSso**：自助绑定不走整包 PUT（普通用户无权整包改 empList），直接条件更新 emp 表 sso_user 列；两人同时认领同一员工只有一个 affectedRows = 1；老库未迁移时整包写回顺带迁移。
 - **route/auth.js**：群晖 OIDC 登录。`/api/auth/login` 重定向到 SSO 登录页，`callback` 建会话种 Cookie，`logout` 销毁本地会话并跳群晖登出端点杀 SSO 会话（端点不可用时仅退本地并落「已退出」页），`me` 返回用户名与角色，`bind` 自助绑定员工。登录事务的临时态（state → nonce/PKCE）只放内存，进程重启只让登录到一半的人重试一次。`AUTH_ENABLED=true` 时挂 onRequest 守卫：未登录访问 `/api/*` 一律拦到登录页，守卫把 username 与角色挂到 `req.authUser` / `req.authRole`。OIDC client 进程内缓存，discover 每进程只做一次。
-- **route/state.js**：`/api` 路由；`checkPermDeptEmp` 把整包里的部门员工字段收紧为仅管理员可改（普通用户提交时剔除该字段，服务端比对拒绝越权）。校验失败返回 400 与字段级错误；错误一律带上下文抛出，不静默吞错。
+- **route/state.js**：`/api` 路由；`checkPermDeptEmp` 把整包里的部门员工字段收紧为仅管理员可改（普通用户提交时剔除该字段，服务端比对拒绝越权）。校验失败返回 400 与字段级错误；错误一律带上下文抛出，不静默吞错。保存成功后调用 `stateHub.notifyChange(x-client-id)` 广播。
+- **service/state-hub.js + route/state-event.js**：原生 SSE 单向推送变更通知，不引入 WebSocket 依赖。`reply.hijack()` + `setTimeout(0)` 保持长连接，`X-Accel-Buffering: no` 关闭反代缓冲；150ms 防抖合并连续保存，窗口内唯一来源的客户端不收自己的回显；25 秒心跳防代理空闲断连。`POST /api/state/notify` 只放行无 `X-Forwarded-For` 的回环直连，供 MCP 进程写库后触发广播。
 - **route/user.js**：用户角色管理，路由入口统一查 admin 角色，非管理员 403；只在认证开启时注册。
 - **route/op-log.js**：`POST /api/log` 上报只收白名单动作，校验失败返回文案不抛异常；`GET /api/log` 按动作（mcp 前缀匹配）/ itemId 过滤，limit 上限 500。
 - **server.js**：数据库不可用就拒绝启动——持久化是核心能力，静默降级等于丢数据。检测到 `dist/` 存在时用 @fastify/static 托管，单进程同时供页面与 API。
@@ -124,7 +131,9 @@ State（全站状态）：`items` 数组 + `sort` 排序方式 + `nid` 下一个
 | --- | --- | --- |
 | GET | /api/health | 数据库探活，返回上海时区本地时间 |
 | GET | /api/state | 拉取全量状态；无数据返回 `{"state": null}` |
-| PUT | /api/state | 整体保存状态；校验失败返回 400 与字段级错误 |
+| PUT | /api/state | 整体保存状态；校验失败返回 400 与字段级错误；带 `X-Client-Id` 用于 SSE 回显抑制 |
+| GET | /api/state/event | SSE 订阅状态变更（`?clientId=`），服务端 150ms 防抖推送 `state-changed` |
+| POST | /api/state/notify | MCP 写库后的本机回环通知，带 `X-Forwarded-For` 或非回环地址返回 403 |
 | GET | /api/auth/login | 重定向到群晖登录页（AUTH_ENABLED 时才注册） |
 | GET | /api/auth/callback | 群晖登录回调，建立会话后跳回首页 |
 | GET | /api/auth/logout | 销毁本地会话；IdP 支持登出端点则连带注销群晖会话，否则落「已退出」页 |
@@ -135,11 +144,11 @@ State（全站状态）：`items` 数组 + `sort` 排序方式 + `nid` 下一个
 | POST | /api/log | 前端操作上报，只收白名单动作；MCP 动作由 MCP 进程直写 repo，不走此接口 |
 | GET | /api/log | 读取操作日志，支持动作（mcp 为前缀匹配）、itemId 过滤与 limit/offset 分页 |
 
-前端同步策略：启动先读 localStorage 立即渲染，再从服务端拉全量覆盖；此后每次变更先落本地缓存，再防抖 500ms 推送服务端；推送失败 toast 提示并保持本地。接口返回 401 时前端自动跳 `/api/auth/login` 重新登录；侧边栏底部显示登录用户名与退出入口。番茄钟会话按 endAt 重算剩余：整状态可能是几分钟前同步过来的。
+前端同步策略（`use-state-sync.ts`）：启动先读 localStorage 立即渲染，再从服务端拉全量覆盖；此后每次变更先落本地缓存，再防抖 500ms 推送服务端（带 `X-Client-Id`）；推送失败 toast 提示并每 5 秒静默重试。每个标签页生成 `clientId`（非安全上下文退回随机串），通过 `EventSource('/api/state/event')` 实时接收别人的变更通知并拉取；浏览器自动重连，`onopen` 时补拉一次防漏事件。SSE 不可用时由 20 秒轮询与切回前台（`visibilitychange` / `focus`）兜底。本地有未推送改动或推送在途时推迟拉取（记 `pendingPull`，保存完成后立即补拉），应用远端状态时不触发多余回写。接口返回 401 时前端自动跳 `/api/auth/login` 重新登录；侧边栏底部显示登录用户名与退出入口。番茄钟会话按 endAt 重算剩余：整状态可能是几分钟前同步过来的。
 
 ## 7. 前端架构
 
-**数据流**：`App.tsx` 持有单一 `st` state，所有修改经 `patch` 做不可变更新（浅拷贝 items 数组）。`live` ref 保证防抖推送读到最新值。`norm()` 负责旧数据迁移：补齐部门员工字段、单值 g 迁成 tagList、pomoRun 按 endAt 复活。写操作经 `logOp()` 顺手上报操作日志（`POST /api/log`，白名单动作），失败不阻断主流程。
+**数据流**：`useStateSync()` 持有单一 `st` state 并负责服务端同步，`App.tsx` 所有修改经 `patch` 做不可变更新（浅拷贝 items 数组）。`live` ref 保证防抖推送读到最新值。`norm()` 负责旧数据迁移：补齐部门员工字段、单值 g 迁成 tagList、pomoRun 按 endAt 复活。写操作经 `logOp()` 顺手上报操作日志（`POST /api/log`，白名单动作），失败不阻断主流程。
 
 **自然语言录入**（`todo.js` 的 `parseInput`）：一行字同时解析象限（「重要」「紧急」自由组合）、状态（「进行中」）、日期（今天/明天/后天/下周/月日）、所有 `#` 关键字。手机打字是唯一高频录入方式，所以解析器优先于表单。
 
@@ -153,7 +162,7 @@ State（全站状态）：`items` 数组 + `sort` 排序方式 + `nid` 下一个
 - `List`：按逾期/今天/明天/以后/没排期/已完成分桶，全部清单模式支持筛选与四种排序。
 - `BigCalendar`：月历总览，可改期；经 `holiday.ts` 标注放假日与调休日（Map 索引，每格一次查找）。
 - `Progress`：四项计数、7 天柱图、18 周热力格，清理已完成、导出 CSV 与海报。
-- `Feed`：动态页三栏。左栏信息流（全部 / 我提交的）列未完成事项，按到期日升序、逾期自然靠前，没排期的在最后；中栏常驻「@我的」与已完成清单（勾选框可取消完成）；右栏只留统计。完成人行只显示人名：执行员工优先，归属员工兜底，不回退部门名。备注纯文本预览与留言线程，留言随任务整包同步；本地存「已读水位」（`feed-read-at`），晚于水位的完成与新留言计入角标。任务面板（`edit.js`）同样能就地回复；保存时 replyList 以库中最新为准，面板打开期间的回复不会被表单旧快照盖掉。
+- `Feed`：动态页三栏。左栏信息流（全部 / 我提交的）列未完成事项，按到期日升序、逾期自然靠前，没排期的在最后；「全部动态」卡片在执行人旁标注提交人（如「宋健 提交」）。中栏常驻「@我的」与已完成清单（勾选框可取消完成）；右栏只留统计。完成人行只显示人名：执行员工优先，归属员工兜底，不回退部门名。备注纯文本预览与留言线程，留言随任务整包同步；本地存「已读水位」（`feed-read-at`），晚于水位的完成、新指派（`createdAt` / `assignAt`）与新留言计入角标，新指派卡片带「新指派」徽标高亮。任务面板（`edit.js`）同样能就地回复；保存时 replyList 以库中最新为准，面板打开期间的回复不会被表单旧快照盖掉。
 - `Log`：操作日志页。动作筛选 chip（MCP 是伪动作，按 `mcp-` 前缀匹配）、每页 100 条。
 - `Team`：部门员工增删改与任务量侧栏；角色管理（仅 admin）。
 - `PomoDock`：番茄钟控制柄 + 悬浮坞。倒计时只驱动重渲染，归零结算在 interval 回调里做，每会话一份 ended 标志防止重复计番茄。
@@ -199,6 +208,7 @@ State（全站状态）：`items` 数组 + `sort` 排序方式 + `nid` 下一个
 
 - `npm run dev`：前端 Vite，监听 0.0.0.0:5173，改代码即时热更新；`/api` 自动代理到 8787
 - `npm run dev:server`：后端 Fastify，`node --watch` 改代码自动重启
+- `npm test`：前端纯逻辑用例（`src/lib/*.test.js`，node:test）
 - `cd server && npm test`：后端用例（node:test）
 - 局域网其他设备经 `http://<本机IP>:5173` 直接访问
 
@@ -208,6 +218,6 @@ State（全站状态）：`items` 数组 + `sort` 排序方式 + `nid` 下一个
 
 - **登录只是门禁**：未开 `AUTH_ENABLED` 时任何能访问服务的人可读写；开启后所有登录用户仍共享同一份数据，按用户隔离需要另做。
 - **整体同步的并发覆盖**：两端同时编辑时，后保存者覆盖先保存者。数据量小可接受；冲突合并需引入版本号。
-- **首屏拉取竞态**：服务端全量到达前用户在本地做了编辑，会被覆盖。概率极低，暂未处理。
+- **首屏拉取竞态**：已处理。拉取发出时与响应到达时各检查一次脏标记，本地一旦有未推送改动即放弃本次远端覆盖。
 - **遗留组件**：`Calendar.tsx`、`Recap.tsx`、`Stats.tsx`、`Today.tsx` 未被 `App.tsx` 引用，是旧版残留，可清理。
 - **info.md 描述滞后**：其中「数据存在 localStorage」等表述属于纯前端时代，以本文档为准。

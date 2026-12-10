@@ -34,6 +34,8 @@ src/components/
   PomoDock.tsx        番茄钟悬浮坞：右下角全局计时，专注/休息回合
 src/lib/
   api.ts             服务端同步客户端：整体拉取/整体保存、日志上报、角色、绑定
+  use-state-sync.ts  状态同步 Hook：启动拉取、防抖推送、SSE 订阅、轮询兜底
+  state-sync.js      整包同步纯逻辑：拉取门禁、状态比对
   route.ts           地址栏路由：/<id> 路径 ↔ 视图
   pomo.js            番茄钟纯逻辑：时长常量、会话工厂、刷新重算剩余
   todo.js            纯逻辑：自然语言解析（「明天 交周报 重要」「#分组」）、分桶、排序、空初始状态
@@ -44,8 +46,11 @@ src/lib/
   kit.js             主题、分段控件、toast、种子随机、CSV、数字格式化
   tool.js            海报（Canvas 2D）、分享链接、屏幕栈、sheet、合成音效、导出条
   types.ts           Item / Reply / PomoRun / State / Dept / Emp 类型
+  state-sync.test.js / todo.test.js  前端纯逻辑用例（node:test，根目录 npm test）
 server/               Fastify 后端（config / db / repo / route，CommonJS）
-  server/src/mcp/     MCP 服务（stdio，@modelcontextprotocol/sdk），npm run mcp 启动
+  server/src/service/state-hub.js  进程内 SSE 广播中心
+  server/src/route/state-event.js  SSE 订阅与 MCP 回环通知
+  server/src/mcp/     MCP 服务（stdio，@modelcontextprotocol/sdk）+ notify.js，npm run mcp 启动
 src/styles/           kit.css（设计 token）→ tool.css（壳）→ app.css（本页配色与组件）
 scripts/              辅助脚本：更新放假数据、导入 Super Productivity
 public/fonts/         Geist 可变字体（正文 + 等宽）
@@ -60,7 +65,7 @@ dist/                 已构建产物，可直接静态部署
 
 - `src/lib/tool.js` 的 `Tool.poster`：Canvas 2D 画 1080px 宽的结果海报。先等 `document.fonts.ready`；两遍式——先把各元素测量排版成 op 列表，再一次性绘制；种子化噪点防止纯色大平涂，左缘 10px 强调色竖条。
 - 同文件的 `Tool.share`：deflate-raw 压缩 + base64url 编进 `location.hash` 的分享链接——配置全在链接里，链接即服务器。本站没用到，但「把这份清单发给别人」就靠它。
-- 数据流：`Tool.store` 包 localStorage（隐私模式不炸）；`App.tsx` 里单一 state + `patch` 不可变更新；录入解析在 `todo.js` 的 `parseInput`。全栈化后每次变更先落本地缓存，再防抖 500ms 经 `src/lib/api.ts` 推到 Fastify（PUT /api/state），启动时先渲染本地缓存再拉服务端覆盖。
+- 数据流：`Tool.store` 包 localStorage（隐私模式不炸）；同步逻辑集中在 `src/lib/use-state-sync.ts`（启动先渲染本地缓存再拉服务端覆盖，变更防抖 500ms 推送，带 `X-Client-Id`），纯逻辑在 `src/lib/state-sync.js`（拉取脏标记门禁、状态比对忽略运行中番茄钟的派生毫秒）。服务端 `service/state-hub.js` 做进程内 SSE 广播：网页保存与 MCP 写库后通知其他页面拉取（150ms 防抖、跳过唯一来源、25s 心跳）；MCP 经 `notify.js` 回环 `POST /api/state/notify` 触发广播，SSE 不可用时网页有 20 秒轮询与切回前台兜底。录入解析在 `todo.js` 的 `parseInput`。
 - `heat.js`：每天的天数只从真实清单的完成时间数——勾掉一件，最后一格立刻变深。
 - `List.tsx` 的拖拽用 pointer events + `setPointerCapture`，不走 HTML5 DnD（移动端不触发）。
 
@@ -85,6 +90,9 @@ dist/                 已构建产物，可直接静态部署
 番茄钟（25 分钟专注 + 5 分钟休息，每 4 个专注长休 15 分钟）由网页发起：
 任务卡点番茄按钮开始，全局悬浮坞计时，会话存进整状态（`pomoRun`）可刷新续跑；
 AI 侧只读番茄数，不直接操作计时。
+
+MCP 直写数据库后调 `notify.js` 回环 `POST /api/state/notify`，触发网页服务广播 SSE；
+连接失败不影响写库结果，网页有 20 秒轮询兜底。
 
 接入方式：在 MCP 客户端注册 stdio server，命令
 `node /home/skywalle/code/webstrom/dgj-ai-studio/server/src/mcp/server.js`

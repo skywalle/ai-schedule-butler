@@ -701,10 +701,16 @@
 .fdreply input:focus{ border-color:var(--accent); background:var(--panel) }
 .fdedit{ align-self:flex-start; border:0; background:none; padding:0; cursor:pointer;
   font-size:11.5px; color:var(--accent) }
+/* 详情框底部一排小操作：快速完成 / 删除靠左，打开详情靠右。 */
+.fdactions{ display:flex; align-items:center; gap:6px }
+.fdactions .chip{ font-size:11px; padding:1.5px 8px }
+.fdactions .chip.neg{ color:var(--neg); border-color:var(--neg) }
+.fdactions .fdedit{ margin-left:auto; align-self:center }
 /* 我提交的跟进卡。 */
 .fdcard{ position:relative; padding:9px 10px 10px; border-radius:var(--r) }
 .fdcard:hover{ background:var(--raised) }
 .fdcard.new{ background:color-mix(in srgb, var(--pos) 7%, transparent) }
+.fdcard.assign{ background:color-mix(in srgb, var(--accent) 7%, transparent) }
 .fdcard.fresh{ background:color-mix(in srgb, var(--warn) 7%, transparent) }
 .fdcard-h{ display:flex; align-items:center; gap:8px; min-width:0 }
 .fdcard-h .fdt{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
@@ -714,4 +720,5 @@
 .fdnew{ flex:none; font-size:10.5px; font-weight:600; padding:1.5px 7px; border-radius:99px;
   line-height:1.5; color:var(--pos); background:color-mix(in srgb, var(--pos) 14%, transparent) }
 .fdnew.msg{ color:var(--warn); background:color-mix(in srgb, var(--warn) 14%, transparent) }
+.fdnew.assign{ color:var(--accent); background:color-mix(in srgb, var(--accent) 14%, transparent) }
 .minestat{ padding:0 2px 8px; color:var(--muted) }

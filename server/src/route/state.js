@@ -3,6 +3,7 @@
 const { ping } = require('../db');
 const { loadState, upsertState } = require('../repo/state');
 const { checkState } = require('../repo/check-state');
+const { stateHub } = require('../service/state-hub');
 const { formatLocalDateTime } = require('../common');
 
 /* 校验不通过返回错误文案而不是抛异常：字段名带下标，前端能直接定位。 */
@@ -49,6 +50,7 @@ module.exports = async function routeState(app) {
     const permErr = await checkPermDeptEmp(req, req.body.state);
     if (permErr) return reply.code(403).send({ error: permErr });
     await upsertState(req.body.state);
+    stateHub.notifyChange(String(req.headers['x-client-id'] || ''));
     return { ok: true };
   });
 };

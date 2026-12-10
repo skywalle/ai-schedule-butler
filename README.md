@@ -17,6 +17,7 @@
 - **进度统计**：四项计数、近 7 天柱图、18 周完成热力格
 - **团队管理**：部门与员工的增删改，任务可指派到部门与员工；员工可自助绑定群晖 SSO 用户名，部门员工仅管理员可改
 - **用户角色**：首个登录者自动成为管理员，可任免其他用户角色；普通用户只管待办
+- **实时同步**：SSE 广播状态变更，多标签页与多端即时一致；SSE 不可用时 20 秒轮询与切回前台兜底；MCP 写入同样触发广播
 - **操作日志**：新建、改期、改指派、番茄、留言等动作全留痕，MCP 操作单独标记，日志页可查可筛
 - **地址栏路由**：八个视图各占一条 `/<id>` 路径（如 `/feed`、`/board`），默认首页为动态 `/feed`；刷新保持、直达链接、前进后退均可用
 - **导出**：CSV 导出、Canvas 生成的完成海报
@@ -71,6 +72,7 @@ npm run server
 ```bash
 npm run dev         # 前端 Vite，监听 0.0.0.0:5173，/api 自动代理到 8787
 npm run dev:server  # 后端 Fastify，node --watch 自动重启
+npm test            # 前端纯逻辑用例（src/lib/*.test.js，node:test）
 cd server && npm test  # 后端用例（node:test）
 ```
 
@@ -130,7 +132,9 @@ node scripts/import-super-productivity.mjs <备份.json> [--dry]   # 导入 Supe
 | --- | --- | --- |
 | GET | `/api/health` | 数据库探活，返回上海时区本地时间 |
 | GET | `/api/state` | 拉取全量状态；无数据返回 `{"state": null}` |
-| PUT | `/api/state` | 整体保存状态；校验失败返回 400 与字段级错误 |
+| PUT | `/api/state` | 整体保存状态；校验失败返回 400 与字段级错误；带 `X-Client-Id` 用于 SSE 回显抑制 |
+| GET | `/api/state/event` | SSE 订阅状态变更（`?clientId=`），150ms 防抖推送，25s 心跳 |
+| POST | `/api/state/notify` | MCP 写库后的本机回环通知，仅放行无 `X-Forwarded-For` 的回环直连 |
 | GET | `/api/auth/login` | 重定向到群晖登录页（AUTH_ENABLED 时才注册） |
 | GET | `/api/auth/callback` | 群晖登录回调，建立会话后跳回首页 |
 | GET | `/api/auth/logout` | 销毁本地会话；IdP 支持登出端点则连带注销，否则落「已退出」页 |
@@ -141,7 +145,7 @@ node scripts/import-super-productivity.mjs <备份.json> [--dry]   # 导入 Supe
 | POST | `/api/log` | 前端操作上报，只收白名单动作 |
 | GET | `/api/log` | 读取操作日志，支持动作、条目过滤与分页 |
 
-前端同步策略：启动先读 localStorage 立即渲染，再从服务端拉全量覆盖；此后每次变更先落本地缓存，再防抖 500ms 推送服务端；推送失败提示并保持本地。
+前端同步策略：启动先读 localStorage 立即渲染，再从服务端拉全量覆盖；此后每次变更先落本地缓存，再防抖 500ms 推送服务端（带 `X-Client-Id`）；推送失败 toast 提示并每 5 秒静默重试。其他标签页与设备经 SSE（`/api/state/event`）实时收到变更通知后拉取；SSE 不可用时由 20 秒轮询与切回前台兜底。MCP 写库后经 `/api/state/notify` 触发同一广播。
 
 ## MCP 服务
 
@@ -190,15 +194,21 @@ src/
                         BigCalendar / Progress / Feed / Team / PomoDock / Log
   lib/
     api.ts              服务端状态同步客户端
+    use-state-sync.ts   状态同步 Hook：启动拉取、防抖推送、SSE 订阅、轮询兜底
+    state-sync.js       整包同步纯逻辑：拉取门禁、状态比对（忽略运行中番茄钟派生毫秒）
+    route.ts            地址栏路由：/<id> 路径 ↔ 视图
     todo.js             纯逻辑：上海时区日期换算、解析、分桶、种子数据
     pomo.js             番茄钟纯逻辑：时长常量、番茄数、会话工厂
     holiday.ts          节假日查询：放假日与调休，Map 索引
     holiday-data.json   国务院放假安排数据
+    bind.js             自助绑定员工面板
     heat.js             18 周热力格数据
     edit.js             编辑抽屉
     kit.js              主题、图表、toast、CSV
     tool.js             海报、分享链接、屏幕栈、store
     types.ts            Item / PomoRun / State 类型
+    state-sync.test.js  同步比对用例（node:test）
+    todo.test.js        解析与分桶用例（node:test）
   styles/               kit.css（token）→ tool.css（壳）→ app.css（页面）
 scripts/                辅助脚本（ESM）
   fetch-holiday.mjs     更新放假数据
@@ -215,9 +225,11 @@ server/                 Fastify 后端（CommonJS）
   src/route/auth.js     群晖 OIDC 登录 + 访问守卫
   src/route/user.js     用户角色管理，仅管理员（认证开启时注册）
   src/route/op-log.js   日志上报与读取
-  src/mcp/              MCP 服务（stdio）
+  src/service/state-hub.js  进程内 SSE 广播中心：150ms 防抖、回显抑制、25s 心跳
+  src/route/state-event.js  SSE 订阅（/api/state/event）与 MCP 回环通知（/api/state/notify）
+  src/mcp/              MCP 服务（stdio）+ notify.js 写库后回环通知
   src/server.js         入口，托管 dist/
-  test/                 node:test 用例（npm test）
+  test/                 后端用例（npm test）
 public/fonts/           Geist 字体
 ```
 

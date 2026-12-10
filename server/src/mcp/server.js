@@ -1,6 +1,14 @@
 'use strict';
 
+const fs = require('node:fs');
 const path = require('node:path');
+
+/* 与 server.js 一致：不覆盖已有环境变量，保证 MCP 与网页服务连同一个库、同一个通知端口。 */
+const envFile = path.resolve(__dirname, '../.env');
+if (fs.existsSync(envFile) && typeof process.loadEnvFile === 'function') {
+  process.loadEnvFile(envFile);
+}
+
 const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
 const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js');
 const { z } = require('zod');
@@ -8,6 +16,7 @@ const { loadState, upsertState } = require('../repo/state');
 const { addOpLog, getListOpLog, ACTION_SET } = require('../repo/op-log');
 const { getListUser } = require('../repo/user');
 const { checkState } = require('../repo/check-state');
+const { notifyWebServer } = require('./notify');
 
 /* 日期换算与自然语言解析复用前端 src/lib/todo.js（ESM，CJS 动态 import），
    全站时区锁死 Asia/Shanghai，业务时间戳都是上海零点毫秒。
@@ -39,6 +48,7 @@ async function saveState(state) {
   const err = checkState(state);
   if (err) throw new Error('状态校验失败: ' + err);
   await upsertState(state);
+  await notifyWebServer();
 }
 
 function statusOfItem(item) {
@@ -223,6 +233,7 @@ function buildServer() {
       status: parsed.st,
       done: false,
       tagList: args.tagList ?? parsed.tagList,
+      createdAt: Date.now(),
     };
     if (args.empId) {
       const emp = findEmp(state, args.empId);
@@ -265,6 +276,7 @@ function buildServer() {
         status: parsed.st,
         done: false,
         tagList: parsed.tagList,
+        createdAt: Date.now(),
       });
       state.nid += 1;
       addedList.unshift(shapeItem(state.items[0], lib.midnight(Date.now()), lib));
@@ -368,8 +380,10 @@ function buildServer() {
     } else if (!empChosen && args.deptId === 0) {
       delete item.deptId;
     }
+    const prevExecEmpId = item.execEmpId;
     if (args.execEmpId) item.execEmpId = findEmp(state, args.execEmpId).id;
     else if (args.execEmpId === 0) delete item.execEmpId;
+    if (item.execEmpId && item.execEmpId !== prevExecEmpId) item.assignAt = Date.now();
     if (args.subEmpId) item.subEmpId = findEmp(state, args.subEmpId).id;
     else if (args.subEmpId === 0) delete item.subEmpId;
     await saveState(state);

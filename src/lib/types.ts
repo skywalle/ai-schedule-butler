@@ -15,6 +15,10 @@ export interface Item {
   status?: 0 | 1 | 2
   done: boolean
   at?: number
+  /** 创建时间戳：与 assignAt 一起用于动态页识别新指派，旧数据可缺省。 */
+  createdAt?: number
+  /** 最近改派执行人的时间戳：旧任务换执行人时刷新。 */
+  assignAt?: number
   note?: string
   /** 留言列表：动态页快速回复产生，随任务整包同步。 */
   replyList?: Reply[]
