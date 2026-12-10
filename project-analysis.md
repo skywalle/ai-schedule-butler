@@ -46,7 +46,7 @@ src/
     edit.js             编辑抽屉
     kit.js              主题、图表、toast、CSV
     tool.js             海报、分享链接、屏幕栈、store
-    types.ts            Item / PomoRun / State 类型
+    types.ts            Item / Reply / PomoRun / State / Dept / Emp 类型
   styles/               kit.css（token）→ tool.css（壳）→ app.css（页面）
 scripts/                辅助脚本（ESM，不属于运行时）
   fetch-holiday.mjs     从 jsdelivr 拉 holiday-cn 最新放假安排合并进 holiday-data.json

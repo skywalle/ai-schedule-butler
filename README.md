@@ -206,7 +206,7 @@ src/
     edit.js             编辑抽屉
     kit.js              主题、图表、toast、CSV
     tool.js             海报、分享链接、屏幕栈、store
-    types.ts            Item / PomoRun / State 类型
+    types.ts            Item / Reply / PomoRun / State / Dept / Emp 类型
     state-sync.test.js  同步比对用例（node:test）
     todo.test.js        解析与分桶用例（node:test）
   styles/               kit.css（token）→ tool.css（壳）→ app.css（页面）
