@@ -1,25 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import Kit from './lib/kit.js'
-import Tool from './lib/tool.js'
-import { editItem, newItem } from './lib/edit.js'
-import { SORTS, TODAY, DAY, dueText, fmtDate, isNewAssign, midnight, parseInput, statusOf, tagListOf, visible } from './lib/todo.js'
-import { getBreakMin, makeBreakRun, makeFocusRun, nextFocusRun } from './lib/pomo.js'
-import { getMe, postLog, bindEmp } from './lib/api'
-import { useStateSync } from './lib/use-state-sync'
-import { isKnownPath, pathOfView, viewOfPath } from './lib/route'
-import { bindSheet } from './lib/bind.js'
-import type { Item, State } from './lib/types'
-import Sidebar from './components/Sidebar'
-import Board from './components/Board'
-import Kanban from './components/Kanban'
-import List from './components/List'
-import BigCalendar from './components/BigCalendar'
-import Progress from './components/Progress'
-import Feed from './components/Feed'
-import LogView from './components/Log'
-import Team from './components/Team'
-import Planner from './components/Planner'
-import PomoDock, { type PomoCtl } from './components/PomoDock'
+import Kit from './lib/kit.ts'
+import Tool from './lib/tool.ts'
+import { editItem, newItem } from './lib/edit.ts'
+import { SORTS, TODAY, DAY, assigneeIdOf, dueText, fmtDate, isNewAssign, matchTitle, midnight, parseInput, statusOf, tagListOf, visible } from './lib/todo.ts'
+import { getBreakMin, makeBreakRun, makeFocusRun, nextFocusRun } from './lib/pomo.ts'
+import { getMe, postLog, bindEmp } from './lib/api.ts'
+import { useStateSync } from './lib/use-state-sync.ts'
+import { isKnownPath, pathOfView, viewOfPath } from './lib/route.ts'
+import { bindSheet } from './lib/bind.ts'
+import type { Item, State } from './lib/types.ts'
+import Sidebar from './components/Sidebar.tsx'
+import Board from './components/Board.tsx'
+import Kanban from './components/Kanban.tsx'
+import List from './components/List.tsx'
+import ListSearch from './components/ListSearch.tsx'
+import BigCalendar from './components/BigCalendar.tsx'
+import Progress from './components/Progress.tsx'
+import Feed from './components/Feed.tsx'
+import LogView from './components/Log.tsx'
+import Team from './components/Team.tsx'
+import Planner from './components/Planner.tsx'
+import PomoDock, { type PomoCtl } from './components/PomoDock.tsx'
 
 /* 动态页未读水位：上次离开「动态」的时刻，晚于它的完成、留言与新指派算新动态。 */
 const readAtStore = Tool.store('feed-read-at', 0)
@@ -34,6 +35,7 @@ export default function App() {
   const [listMode, setListMode] = useState('flow') // flow | all
   const [tag, setTag] = useState('')             // '' = 全部关键字
   const [filter, setFilter] = useState('all')
+  const [titleQuery, setTitleQuery] = useState('')
   const [daySel, setDaySel] = useState(0)
   const [me, setMe] = useState('')
   /* 动态页已读水位（本地）：新完成的高亮与角标都以它为界。 */
@@ -82,13 +84,13 @@ export default function App() {
   /* 模式切换 seg：清单页挂载时绑定。 */
   useEffect(() => {
     if (view === 'list' && modeEl.current) {
-      return Kit.seg(modeEl.current, (v: string) => setListMode(v))
+      Kit.seg(modeEl.current, (v: string) => setListMode(v))
     }
   }, [view])
   /* 全部清单模式的筛选 seg：条件渲染，元素出现时再绑定。 */
   useEffect(() => {
     if (listMode === 'all' && filterEl.current) {
-      return Kit.seg(filterEl.current, (v: string) => setFilter(v))
+      Kit.seg(filterEl.current, (v: string) => setFilter(v))
     }
   }, [listMode])
 
@@ -131,11 +133,15 @@ export default function App() {
     let v = tag ? st.items.filter(i => tagListOf(i).includes(tag)) : st.items
     return v
   }, [st.items, tag])
+  /* 标题搜索对清单两种模式同时生效：流程视图与全部清单共用同一关键字。 */
+  const matched = useMemo(() =>
+    titleQuery.trim() ? scoped.filter(i => matchTitle(i, titleQuery)) : scoped,
+    [scoped, titleQuery])
   const shown = useMemo(() => {
-    let v = visible(scoped, filter, st.sort) as Item[]
+    let v = visible(matched, filter, st.sort) as Item[]
     if (daySel) v = v.filter(i => i.due && midnight(i.due) === daySel)
     return v
-  }, [scoped, st.sort, filter, daySel])
+  }, [matched, st.sort, filter, daySel])
 
   /* 「规划」视图：逾期 + 今天起 7 天内的条目，按天分列。 */
   const todayItems = useMemo(() =>
@@ -297,7 +303,7 @@ export default function App() {
       const stamped = reassigned ? { ...merged, assignAt: Date.now() } : merged
       patch(s => ({ ...s, items: s.items.map(x => x.id === stamped.id ? stamped : x) }))
       if (prev) {
-        const fieldList = ['t', 'due', 'quad', 'tagList', 'note', 'pomo',
+        const fieldList = ['t', 'due', 'quad', 'tagList', 'note', 'attachmentList', 'pomo',
                            'deptId', 'empId', 'execEmpId', 'subEmpId']
           .filter(f => JSON.stringify(prev[f as keyof Item]) !== JSON.stringify(stamped[f as keyof Item]))
         if (fieldList.length) logOp('edit', stamped, { fieldList })
@@ -436,11 +442,13 @@ export default function App() {
                 <button data-v="flow" className="on">流程视图</button>
                 <button data-v="all">全部清单</button>
               </div>
+              <ListSearch value={titleQuery} onChange={setTitleQuery} />
             </div>
           )}
 
           {view === 'list' && listMode === 'flow' && (
-            <Kanban items={scoped} titles={st.titles} empMap={empMap} deptMap={deptMap}
+            <Kanban items={matched} titles={st.titles} empMap={empMap} deptMap={deptMap}
+                   emptyHint={titleQuery.trim() ? '没有匹配的任务' : undefined}
                    onStatus={setStatus} onEdit={edit}
                    onPomo={startPomo} pomoId={pomoItem?.id || 0}
                    pomo={pomoCtl} onInlineMount={reportInline}
@@ -477,6 +485,7 @@ export default function App() {
               </div>
               <div className="listwrap">
                 <List items={shown} filter={filter} sort={st.sort} empMap={empMap} deptMap={deptMap}
+                      emptyHint={titleQuery.trim() ? `没有找到标题包含「${titleQuery.trim()}」的任务。` : undefined}
                       onToggle={toggle} onEdit={edit}
                       onPomo={startPomo} pomoId={pomoItem?.id || 0}
                       pomo={pomoCtl} onInlineMount={reportInline}
@@ -509,10 +518,11 @@ export default function App() {
                       Kit.toast('清掉了 ' + n + ' 条')
                     }}
                     onExportCSV={() => {
-                      Kit.download('待办.csv', Kit.toCSV([['内容', '关键字', '部门', '员工', '日期', '状态'],
+                      Kit.download('待办.csv', Kit.toCSV([['内容', '关键字', '部门', '执行员工', '提交员工', '日期', '状态'],
                         ...st.items.map(i => [i.t, i.tagList.join(' '),
                           i.deptId ? deptMap.get(i.deptId) || '' : '',
-                          i.empId ? empMap.get(i.empId) || '' : '',
+                          assigneeIdOf(i) ? empMap.get(assigneeIdOf(i)!) || '' : '',
+                          i.subEmpId ? empMap.get(i.subEmpId) || '' : '',
                           i.due ? fmtDate(i.due) : '', i.done ? '已完成' : '未完成'])]))
                       Kit.toast('已导出 CSV')
                     }}

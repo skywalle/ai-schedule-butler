@@ -1,10 +1,10 @@
 import { Fragment, type ReactNode } from 'react'
-import Kit from '../lib/kit.js'
-import Tool from '../lib/tool.js'
-import { ORDER, TODAY, bucketOf, dueText, midnight, quadOf, tagListOf } from '../lib/todo.js'
-import { getPomoCount } from '../lib/pomo.js'
-import { PomoInline, type PomoCtl } from './PomoDock'
-import type { Item, State } from '../lib/types'
+import Kit from '../lib/kit.ts'
+import Tool from '../lib/tool.ts'
+import { ORDER, TODAY, bucketOf, dueText, midnight, quadOf, tagListOf } from '../lib/todo.ts'
+import { getPomoCount } from '../lib/pomo.ts'
+import { PomoInline, type PomoCtl } from './PomoDock.tsx'
+import type { Item, State } from '../lib/types.ts'
 
 const CHECK = <svg viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5" /></svg>
 const TOMATO = (
@@ -80,8 +80,8 @@ export default function List({ items, filter, sort, empMap, deptMap, emptyHint, 
   if (!items.length) return (
     <div className="empty">
       {CHECK}
-      <div>{filter === 'done' ? '还没有勾掉的事。'
-        : emptyHint || <>这里是空的。<br />在下面那一栏加一件事。</>}</div>
+      <div>{emptyHint || (filter === 'done' ? '还没有勾掉的事。'
+        : <>这里是空的。<br />在下面那一栏加一件事。</>)}</div>
     </div>
   )
 

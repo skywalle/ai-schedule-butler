@@ -1,8 +1,8 @@
 /* 一天一格，格子底下是那天的负载。点一格就把列表收到那一天，再点一次放开 ——
    日历在这里是筛选器，不是另一个视图，所以它和下面那张列表永远是同一份数据。 */
-import Tool from '../lib/tool.js'
-import { DAY, TODAY, WD, fmtDate, loadOn, midnight } from '../lib/todo.js'
-import type { Item } from '../lib/types'
+import Tool from '../lib/tool.ts'
+import { DAY, TODAY, WD, fmtDate, loadOn, midnight } from '../lib/todo.ts'
+import type { Item } from '../lib/types.ts'
 
 const PREV = <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg>
 const NEXT = <svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" /></svg>

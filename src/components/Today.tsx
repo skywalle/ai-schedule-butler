@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import List from './List'
-import type { PomoCtl } from './PomoDock'
-import type { Item, State } from '../lib/types'
+import List from './List.tsx'
+import type { PomoCtl } from './PomoDock.tsx'
+import type { Item, State } from '../lib/types.ts'
 
 const PLUS = <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
 

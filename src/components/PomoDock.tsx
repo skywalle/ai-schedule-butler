@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { FOCUS_MIN, getBreakMin } from '../lib/pomo.js'
-import type { PomoRun } from '../lib/types'
+import { FOCUS_MIN, getBreakMin } from '../lib/pomo.ts'
+import type { PomoRun } from '../lib/types.ts'
 
 /* 番茄钟控制柄：App 组装一份传给视图，卡片内嵌面板与悬浮坞共用。
    run 为 undefined 表示当前没有会话。 */

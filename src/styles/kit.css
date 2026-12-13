@@ -124,6 +124,8 @@ h2 { font-size: 14px }
 .btn:active { transform: translateY(.5px) }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink) }
 .btn.primary:hover { filter: brightness(1.08) }
+.btn.danger { color: var(--neg); border-color: var(--neg) }
+.btn.danger:hover { background: color-mix(in srgb, var(--neg) 7%, var(--panel)); border-color: var(--neg) }
 .btn:focus-visible, .seg > *:focus-visible, select:focus-visible, input:focus-visible {
   outline: 2px solid var(--accent); outline-offset: 1px;
 }

@@ -1,8 +1,8 @@
-import Tool from '../lib/tool.js'
-import { DAY, TODAY, fmtDate, midnight, quadOf, statusOf, tagListOf, wdOf } from '../lib/todo.js'
-import { getPomoCount } from '../lib/pomo.js'
-import { PomoInline, type PomoCtl } from './PomoDock'
-import type { Item } from '../lib/types'
+import Tool from '../lib/tool.ts'
+import { DAY, TODAY, assigneeIdOf, fmtDate, midnight, quadOf, statusOf, tagListOf, wdOf } from '../lib/todo.ts'
+import { getPomoCount } from '../lib/pomo.ts'
+import { PomoInline, type PomoCtl } from './PomoDock.tsx'
+import type { Item } from '../lib/types.ts'
 
 const TOMATO = (
   <svg viewBox="0 0 24 24">
@@ -114,7 +114,8 @@ export default function Planner({ items, empMap, deptMap, onToggle, onEdit, onPo
   const dayList = Array.from({ length: SPAN }, (_, k) => TODAY + k * DAY)
 
   const card = (i: Item, late: boolean) => {
-    const who = i.empId ? empMap.get(i.empId) : i.deptId ? deptMap.get(i.deptId) : ''
+    const pid = assigneeIdOf(i)
+    const who = pid ? empMap.get(pid) : i.deptId ? deptMap.get(i.deptId) : ''
     const done = statusOf(i) === 2
     return (
       <div key={i.id} className={'kcard pcard' + (done ? ' done' : '')} data-id={i.id}

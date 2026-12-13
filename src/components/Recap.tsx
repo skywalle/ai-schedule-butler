@@ -1,9 +1,9 @@
 /* 热力格底下的两块小结：一行本周读数，一组分组进度。
    这两块都从真实清单来，回答的是清单本身答不上来的两个问题：
    这周做了多少、哪一类欠得最多。 */
-import { DAY, TODAY, midnight, tagListOf } from '../lib/todo.js'
-import { best, counts, recent } from '../lib/heat.js'
-import type { Item } from '../lib/types'
+import { DAY, TODAY, midnight, tagListOf } from '../lib/todo.ts'
+import { best, counts, recent } from '../lib/heat.ts'
+import type { Item } from '../lib/types.ts'
 
 export default function Recap({ items }: { items: Item[] }) {
   const c = counts(items)

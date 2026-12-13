@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import Kit from './kit.js'
-import Tool from './tool.js'
-import { emptyState } from './todo.js'
-import { reviveRun } from './pomo.js'
-import { getState, putState } from './api'
-import { canPullState, isSameState } from './state-sync.js'
-import type { State } from './types'
+import Kit from './kit.ts'
+import Tool from './tool.ts'
+import { emptyState } from './todo.ts'
+import { reviveRun } from './pomo.ts'
+import { getState, putState } from './api.ts'
+import { canPullState, isSameState } from './state-sync.ts'
+import type { State } from './types.ts'
 
 const store = Tool.store('todo-day', null as State | null)
 const POLL_MS = 20_000

@@ -1,5 +1,5 @@
-import { DAY, TODAY, midnight, tagListOf } from '../lib/todo.js'
-import type { Item } from '../lib/types'
+import { DAY, TODAY, midnight, tagListOf } from '../lib/todo.ts'
+import type { Item } from '../lib/types.ts'
 
 export default function Stats({ items }: { items: Item[] }) {
   const open = items.filter(i => !i.done)

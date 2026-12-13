@@ -1,7 +1,7 @@
-import { DAY, TODAY, midnight, statusOf, tagListOf, wdOf } from '../lib/todo.js'
-import { best, counts, recent } from '../lib/heat.js'
-import Heat from './Heat'
-import type { Item } from '../lib/types'
+import { DAY, TODAY, midnight, statusOf, tagListOf, wdOf } from '../lib/todo.ts'
+import { best, counts, recent } from '../lib/heat.ts'
+import Heat from './Heat.tsx'
+import type { Item } from '../lib/types.ts'
 
 export default function Progress({ items, onClear, onExportCSV, onExportPoster }: {
   items: Item[]

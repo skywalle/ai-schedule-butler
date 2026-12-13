@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import Tool from '../lib/tool.js'
-import { DAY, TODAY, WD, dayTs, fmtDate, midnight, quadOf, shYmd, statusOf, tagListOf, wdOf } from '../lib/todo.js'
-import { getInfoHoliday } from '../lib/holiday'
-import type { Item } from '../lib/types'
+import Tool from '../lib/tool.ts'
+import { DAY, TODAY, WD, assigneeIdOf, dayTs, fmtDate, midnight, quadOf, shYmd, statusOf, tagListOf, wdOf } from '../lib/todo.ts'
+import { getInfoHoliday } from '../lib/holiday.ts'
+import type { Item } from '../lib/types.ts'
 
 const GRIP = (
   <svg viewBox="0 0 24 24" fill="none">
@@ -201,7 +201,8 @@ export default function BigCalendar({ items, empMap, deptMap, onEdit, onReschedu
           <span className="n">{other.length ? other.length + ' 件待办' : '这一天没有待办'}</span>
         </div>
         {todayList.map(i => {
-          const who = i.empId ? empMap.get(i.empId) : i.deptId ? deptMap.get(i.deptId) : ''
+          const pid = assigneeIdOf(i)
+          const who = pid ? empMap.get(pid) : i.deptId ? deptMap.get(i.deptId) : ''
           return (
           <div key={i.id} className={'item' + (statusOf(i) === 2 ? ' done' : '')} data-id={i.id}>
             <div className="body" onClick={() => onEdit(i)}>

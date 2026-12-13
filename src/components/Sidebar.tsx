@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import Kit from '../lib/kit.js'
-import { getMe } from '../lib/api'
-import { TODAY, midnight, statusOf, tagListOf } from '../lib/todo.js'
-import type { Item } from '../lib/types'
+import Kit from '../lib/kit.ts'
+import { getMe } from '../lib/api.ts'
+import { TODAY, midnight, statusOf, tagListOf } from '../lib/todo.ts'
+import type { Item } from '../lib/types.ts'
 
 const ICO = {
   today: <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/><circle cx="7.5" cy="14.5" r="1.1"/><circle cx="12" cy="14.5" r="1.1"/><circle cx="16.5" cy="14.5" r="1.1"/></svg>,
@@ -77,10 +77,10 @@ export default function Sidebar({ items, view, tag, feedNews, onNav, onTag, them
 
       <nav className="sidenav">
         {NAV.map(v => (
-          <button key={v.id} className={'snav' + (view === v.id ? ' on' : '')}
+          <button key={v.id} data-c={v.id} className={'snav' + (view === v.id ? ' on' : '')}
                   onClick={() => onNav(v.id)}>
-            {ICO[v.id as keyof typeof ICO]}
-            <span>{v.n}</span>
+            <span className="nico">{ICO[v.id as keyof typeof ICO]}</span>
+            <span className="ntx">{v.n}</span>
             {v.id === 'today' ? <i className="cnt">{todayOpen}</i>
               : v.id === 'list' ? <i className="cnt">{open}</i>
               : v.id === 'feed' ? <i className={'cnt' + (feedNews > 0 ? ' hot' : '')}>{feedNews > 0 ? feedNews : todayDone}</i> : null}

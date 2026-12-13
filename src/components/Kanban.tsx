@@ -1,8 +1,8 @@
-import Tool from '../lib/tool.js'
-import { STATUSES, TODAY, dueText, midnight, statusOf, tagListOf } from '../lib/todo.js'
-import { getPomoCount } from '../lib/pomo.js'
-import { PomoInline, type PomoCtl } from './PomoDock'
-import type { Item, State } from '../lib/types'
+import Tool from '../lib/tool.ts'
+import { STATUSES, TODAY, assigneeIdOf, dueText, midnight, statusOf, tagListOf } from '../lib/todo.ts'
+import { getPomoCount } from '../lib/pomo.ts'
+import { PomoInline, type PomoCtl } from './PomoDock.tsx'
+import type { Item, State } from '../lib/types.ts'
 
 const TOMATO = (
   <svg viewBox="0 0 24 24">
@@ -94,11 +94,12 @@ function dragCard(item: Item, onStatus: (id: number, s: number) => void,
   }
 }
 
-export default function Kanban({ items, titles, empMap, deptMap, onStatus, onEdit, onPomo, pomoId, pomo, onInlineMount, onReorder, onRename, onAdd }: {
+export default function Kanban({ items, titles, empMap, deptMap, emptyHint, onStatus, onEdit, onPomo, pomoId, pomo, onInlineMount, onReorder, onRename, onAdd }: {
   items: Item[]
   titles: State['titles']
   empMap: Map<number, string>
   deptMap: Map<number, string>
+  emptyHint?: string
   onStatus: (id: number, s: number) => void
   onEdit: (i: Item) => void
   onPomo: (i: Item) => void
@@ -148,9 +149,10 @@ export default function Kanban({ items, titles, empMap, deptMap, onStatus, onEdi
               </span>
             </header>
             <div className="klist">
-              {!list.length && <div className="kempty">拖动任务到这里</div>}
+              {!list.length && <div className="kempty">{emptyHint || '拖动任务到这里'}</div>}
               {list.map(i => {
-                const who = i.empId ? empMap.get(i.empId) : i.deptId ? deptMap.get(i.deptId) : ''
+                const pid = assigneeIdOf(i)
+                const who = pid ? empMap.get(pid) : i.deptId ? deptMap.get(i.deptId) : ''
                 return (
                 <div key={i.id} className={'kcard' + (su.k === 2 ? ' done' : '')}
                      data-id={i.id}

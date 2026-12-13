@@ -15,11 +15,12 @@
 - **动态**：未完成事项流按到期日排序，逾期自动靠前；「@我的」常驻中栏，「我提交的」单独一页；已完成清单可一键取消完成；备注预览与留言线程，任务面板也能就地回复
 - **番茄钟**：25 分钟专注、5 分钟休息、每 4 个一轮长休；会话随整状态同步，刷新与换标签页可续跑；卡片内嵌与悬浮坞两种形态
 - **进度统计**：四项计数、近 7 天柱图、18 周完成热力格
-- **团队管理**：部门与员工的增删改，任务可指派到部门与员工；员工可自助绑定群晖 SSO 用户名，部门员工仅管理员可改
+- **团队管理**：部门与员工的增删改，任务面板可指派部门、执行员工与提交员工；员工可自助绑定群晖 SSO 用户名，部门员工仅管理员可改
 - **用户角色**：首个登录者自动成为管理员，可任免其他用户角色；普通用户只管待办
 - **实时同步**：SSE 广播状态变更，多标签页与多端即时一致；SSE 不可用时 20 秒轮询与切回前台兜底；MCP 写入同样触发广播
 - **操作日志**：新建、改期、改指派、番茄、留言等动作全留痕，MCP 操作单独标记，日志页可查可筛
 - **地址栏路由**：八个视图各占一条 `/<id>` 路径（如 `/feed`、`/board`），默认首页为动态 `/feed`；刷新保持、直达链接、前进后退均可用
+- **任务附件**：任务详情支持上传图片与常用文档（PDF、Office、文本、ZIP，单个默认 ≤ 20MB），也可直接粘贴截图；图片显示缩略图并可点击放大预览，文档点击即可按原文件名下载；文件存服务端磁盘，不撑大整包状态
 - **导出**：CSV 导出、Canvas 生成的完成海报
 - **明暗双主题**：暖白纸底 + 墨绿强调色，深色为暖黑，默认跟随系统
 - **MCP 接入**：AI 助手通过 MCP 协议直接读写待办
@@ -30,7 +31,8 @@
 | --- | --- | --- |
 | 前端框架 | React | 19 |
 | 构建工具 | Vite | 7 |
-| 前端语言 | TypeScript | 5.9 |
+| 开发语言 | TypeScript（前端 + 后端，ESM） | 5.9 |
+| 运行环境 | Node.js（原生类型擦除运行后端） | 22.18+ |
 | 后端框架 | Fastify | 5 |
 | 数据库驱动 | mysql2/promise | 3 |
 | 数据库 | MariaDB（MySQL 协议） | 11 |
@@ -38,11 +40,11 @@
 | 登录认证 | openid-client（OIDC，默认关闭） | 5 |
 | 字体 | Geist 可变字体 | — |
 
-前端是 ESM，后端按 CommonJS 编写。业务时间戳一律表示上海 wall-clock 的绝对毫秒，浏览器和服务器设成别的时区，「今天 / 逾期」也不漂。
+前后端统一使用 TypeScript + ESM，后端由 Node 22 原生类型擦除直接运行 `.ts`。业务时间戳一律表示上海 wall-clock 的绝对毫秒，浏览器和服务器设成别的时区，「今天 / 逾期」也不漂。
 
 ## 快速开始
 
-前置要求：Node.js 20.6+（`.env` 自动加载依赖 `process.loadEnvFile`），MariaDB 10.4+（或 MySQL 8）。
+前置要求：Node.js 22.18+（原生运行 TypeScript，`.env` 自动加载依赖 `process.loadEnvFile`），MariaDB 10.4+（或 MySQL 8）。
 
 ```bash
 # 1. 创建数据库与用户（示例）
@@ -72,7 +74,8 @@ npm run server
 ```bash
 npm run dev         # 前端 Vite，监听 0.0.0.0:5173，/api 自动代理到 8787
 npm run dev:server  # 后端 Fastify，node --watch 自动重启
-npm test            # 前端纯逻辑用例（src/lib/*.test.js，node:test）
+npm run typecheck   # 前后端 + 脚本全量类型检查（tsc -b）
+npm test            # 前端纯逻辑用例（src/lib/*.test.ts，node:test）
 cd server && npm test  # 后端用例（node:test）
 ```
 
@@ -97,6 +100,8 @@ cd server && npm test  # 后端用例（node:test）
 | `OIDC_REDIRECT_URI` | — | 回调地址，须与群晖填写一致 |
 | `SESSION_TTL_HOURS` | `168` | 会话有效期（小时） |
 | `AUTH_COOKIE_SECURE` | `false` | HTTPS 部署时打开 |
+| `ATTACHMENT_DIR` | `server/data/attachment` | 任务附件存储目录 |
+| `ATTACHMENT_MAX_SIZE` | `20971520` | 单个附件大小上限（字节，默认 20MB） |
 
 ### 群晖 SSO 登录
 
@@ -121,7 +126,7 @@ cd server && npm test  # 后端用例（node:test）
 
 ```bash
 npm run holiday   # 更新放假数据（每年跑一次，需访问网络）
-node scripts/import-super-productivity.mjs <备份.json> [--dry]   # 导入 Super Productivity 收件箱任务；--dry 只打印统计
+node scripts/import-super-productivity.ts <备份.json> [--dry]   # 导入 Super Productivity 收件箱任务；--dry 只打印统计
 ```
 
 网站本身离线可用，只有更新放假数据和导入旧数据需要跑脚本。
@@ -144,12 +149,14 @@ node scripts/import-super-productivity.mjs <备份.json> [--dry]   # 导入 Supe
 | GET / PATCH | `/api/user` | 用户角色列表 / 任免角色，仅管理员（认证开启时） |
 | POST | `/api/log` | 前端操作上报，只收白名单动作 |
 | GET | `/api/log` | 读取操作日志，支持动作、条目过滤与分页 |
+| POST | `/api/attachment?name=...` | 上传附件（原始二进制流），校验扩展名与大小后原子落盘，返回附件元数据 |
+| GET | `/api/attachment/:id` | 读取附件：图片内联预览，文档或带 `?download=1` 时按原文件名下载 |
 
 前端同步策略：启动先读 localStorage 立即渲染，再从服务端拉全量覆盖；此后每次变更先落本地缓存，再防抖 500ms 推送服务端（带 `X-Client-Id`）；推送失败 toast 提示并每 5 秒静默重试。其他标签页与设备经 SSE（`/api/state/event`）实时收到变更通知后拉取；SSE 不可用时由 20 秒轮询与切回前台兜底。MCP 写库后经 `/api/state/notify` 触发同一广播。
 
 ## MCP 服务
 
-`server/src/mcp/server.js` 是一个 stdio 传输的 MCP server，让 AI 助手直接管理待办，自然语言语义与网页录入一致。
+`server/src/mcp/server.ts` 是一个 stdio 传输的 MCP server，让 AI 助手直接管理待办，自然语言语义与网页录入一致。
 
 ```bash
 cd server && npm run mcp
@@ -158,8 +165,14 @@ cd server && npm run mcp
 在 MCP 客户端注册 stdio server，命令：
 
 ```bash
-node <项目路径>/server/src/mcp/server.js
+node <项目路径>/server/src/mcp/server.ts
 ```
+
+补充说明：
+
+- 服务名 `todo-day`，当前版本 `1.2.0`；依赖 Node 22.18+ 原生运行 TypeScript。
+- 启动自动加载 `server/.env`，已存在的环境变量优先；未配 `MYSQL_*` 时用默认值。
+- 工具入参用 zod 校验；写操作串行执行并记录 `mcp-*` 操作日志，随后回环通知网页广播 SSE。
 
 工具一览（21 个）：
 
@@ -190,45 +203,54 @@ index.html              入口
 src/
   main.tsx              React 挂载
   App.tsx               壳：侧边栏、视图切换、同步逻辑、导出
-  components/           Sidebar / Planner / Board / Kanban / List /
+  components/           Sidebar / Planner / Board / Kanban / List / ListSearch /
                         BigCalendar / Progress / Feed / Team / PomoDock / Log
   lib/
-    api.ts              服务端状态同步客户端
+    api.ts              服务端状态同步与附件上传客户端
+    attachment.ts       附件纯逻辑：类型/大小校验、体积格式化
+    attachment-panel.ts 任务附件面板：多选上传、粘贴截图、大图预览与文档下载
+    date-input.ts       日期输入解析与格式化
     use-state-sync.ts   状态同步 Hook：启动拉取、防抖推送、SSE 订阅、轮询兜底
-    state-sync.js       整包同步纯逻辑：拉取门禁、状态比对（忽略运行中番茄钟派生毫秒）
+    state-sync.ts       整包同步纯逻辑：拉取门禁、状态比对（忽略运行中番茄钟派生毫秒）
     route.ts            地址栏路由：/<id> 路径 ↔ 视图
-    todo.js             纯逻辑：上海时区日期换算、解析、分桶、种子数据
-    pomo.js             番茄钟纯逻辑：时长常量、番茄数、会话工厂
+    todo.ts             纯逻辑：上海时区日期换算、解析、分桶、种子数据
+    pomo.ts             番茄钟纯逻辑：时长常量、番茄数、会话工厂
     holiday.ts          节假日查询：放假日与调休，Map 索引
     holiday-data.json   国务院放假安排数据
-    bind.js             自助绑定员工面板
-    heat.js             18 周热力格数据
-    edit.js             编辑抽屉
-    kit.js              主题、图表、toast、CSV
-    tool.js             海报、分享链接、屏幕栈、store
-    types.ts            Item / Reply / PomoRun / State / Dept / Emp 类型
-    state-sync.test.js  同步比对用例（node:test）
-    todo.test.js        解析与分桶用例（node:test）
-  styles/               kit.css（token）→ tool.css（壳）→ app.css（页面）
-scripts/                辅助脚本（ESM）
-  fetch-holiday.mjs     更新放假数据
-  import-super-productivity.mjs  导入 Super Productivity 备份
-server/                 Fastify 后端（CommonJS）
-  src/config.js         环境变量配置（带默认值）
-  src/common.js         toSafeInt、formatLocalDateTime（luxon，上海时区）
-  src/db.js             连接池 + 幂等建表
-  src/repo/state.js     loadState / upsertState、bindEmpSso 自助绑定
-  src/repo/session.js   登录会话（token 存 sha256 摘要）
-  src/repo/user.js      用户角色（app_user 表，首登兜底 admin）
-  src/repo/op-log.js    操作日志（op_log 表，动作白名单）
-  src/route/state.js    /api 路由 + 入参校验；部门员工字段仅管理员可整包改
-  src/route/auth.js     群晖 OIDC 登录 + 访问守卫
-  src/route/user.js     用户角色管理，仅管理员（认证开启时注册）
-  src/route/op-log.js   日志上报与读取
-  src/service/state-hub.js  进程内 SSE 广播中心：150ms 防抖、回显抑制、25s 心跳
-  src/route/state-event.js  SSE 订阅（/api/state/event）与 MCP 回环通知（/api/state/notify）
-  src/mcp/              MCP 服务（stdio）+ notify.js 写库后回环通知
-  src/server.js         入口，托管 dist/
+    bind.ts             自助绑定员工面板
+    heat.ts             18 周热力格数据
+    edit.ts             编辑抽屉
+    kit.ts              主题、图表、toast、CSV
+    tool.ts             海报、分享链接、屏幕栈、store
+    types.ts            Item / Reply / PomoRun / State / Dept / Emp / Attachment 类型
+    state-sync.test.ts  同步比对用例（node:test）
+    todo.test.ts        解析与分桶用例（node:test）
+    attachment.test.ts  附件纯逻辑用例（node:test）
+  styles/               kit.css（token）→ tool.css（壳）→ app.css（页面）→ nav.css（侧边栏宫格导航）
+scripts/                辅助脚本（TypeScript + ESM）
+  fetch-holiday.ts      更新放假数据
+  import-super-productivity.ts  导入 Super Productivity 备份
+server/                 Fastify 后端（TypeScript + ESM，Node 22 原生运行）
+  tsconfig.json         后端类型检查配置（NodeNext + erasableSyntaxOnly）
+  src/types.ts          Fastify 请求扩展、MySQL 行类型与日志/绑定类型
+  src/config.ts         环境变量配置（带默认值）
+  src/common.ts         toSafeInt、formatLocalDateTime（luxon，上海时区）
+  src/db.ts             连接池 + 幂等建表
+  src/repo/state.ts     loadState / upsertState、bindEmpSso 自助绑定
+  src/repo/session.ts   登录会话（token 存 sha256 摘要）
+  src/repo/user.ts      用户角色（app_user 表，首登兜底 admin）
+  src/repo/op-log.ts    操作日志（op_log 表，动作白名单）
+  src/route/state.ts    /api 路由 + 入参校验；部门员工字段仅管理员可整包改
+  src/route/auth.ts     群晖 OIDC 登录 + 访问守卫
+  src/route/user.ts     用户角色管理，仅管理员（认证开启时注册）
+  src/route/op-log.ts   日志上报与读取
+  src/route/attachment.ts  附件上传与预览/下载接口（流式收发，无新增依赖）
+  src/service/attachment.ts  附件扩展名白名单、文件名清洗与下载头
+  src/repo/attachment.ts  附件磁盘原子读写与元数据管理（server/data/attachment/）
+  src/service/state-hub.ts  进程内 SSE 广播中心：150ms 防抖、回显抑制、25s 心跳
+  src/route/state-event.ts  SSE 订阅（/api/state/event）与 MCP 回环通知（/api/state/notify）
+  src/mcp/              MCP 服务（stdio）+ notify.ts 写库后回环通知
+  src/server.ts         入口，托管 dist/
   test/                 后端用例（npm test）
 public/fonts/           Geist 字体
 ```
@@ -252,7 +274,7 @@ public/fonts/           Geist 字体
 
 ## 开发约定
 
-编码与提交约定见 [AGENTS.md](AGENTS.md)：中文常规提交格式、命名后缀（List / Map / Set）、时区锁死 Asia/Shanghai、后端 CommonJS 等。改动行为时同步更新 README 与 [project-analysis.md](project-analysis.md)。
+编码与提交约定见 [AGENTS.md](AGENTS.md)：中文常规提交格式、命名后缀（List / Map / Set）、时区锁死 Asia/Shanghai、全仓库 TypeScript + ESM 等。改动行为时同步更新 README 与 [project-analysis.md](project-analysis.md)。
 
 ## License
 

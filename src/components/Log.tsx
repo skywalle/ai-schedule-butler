@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import Kit from '../lib/kit.js'
-import { getListLog, type OpLog } from '../lib/api'
+import Kit from '../lib/kit.ts'
+import { getListLog, type OpLog } from '../lib/api.ts'
 
 const PAGE = 100
 

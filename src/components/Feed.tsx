@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
-import { DAY, TODAY, dueText, fmtDate, fmtTime, isNewAssign, midnight, statusOf } from '../lib/todo.js'
-import { gcolor } from './Sidebar'
-import type { Dept, Emp, Item, Reply } from '../lib/types'
+import { DAY, TODAY, assigneeIdOf, dueText, fmtDate, fmtTime, isNewAssign, midnight, statusOf } from '../lib/todo.ts'
+import { gcolor } from './Sidebar.tsx'
+import type { Dept, Emp, Item, Reply } from '../lib/types.ts'
 
 const CHECK = <svg viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5" /></svg>
 const TOMATO = (
@@ -81,6 +81,9 @@ function Detail({ item, empMap, meEmpId, onReply, onEdit, onToggle, onDelete }: 
   return (
     <div className="fddetail" onClick={e => e.stopPropagation()}>
       {noteText ? <div className="fdnote">{'备注：' + noteText}</div> : null}
+      {item.attachmentList?.length ? (
+        <div className="fdnote">{'附件 ' + item.attachmentList.length + ' 个，打开任务详情可预览或下载'}</div>
+      ) : null}
       {replyList.length > 0 && (
         <div className="fdthread">
           {replyList.map((r: Reply) => {
@@ -219,7 +222,7 @@ export default function Feed({ items, deptList, empList, empMap, meEmpId, readAt
   const evList = useMemo<Ev[]>(() => {
     const list = items.filter(i => statusOf(i) === 2 && i.at).map(i => {
       /* 完成人行只显示人名：执行员工优先，归属员工兜底；不再回退到部门名。 */
-      const pid = i.execEmpId || i.empId || 0
+      const pid = assigneeIdOf(i) || 0
       const who = pid ? empMap.get(pid) || '未指派' : '未指派'
       return { item: i, who, empId: pid,
         day: midnight(i.at!), diff: i.due ? (midnight(i.at!) - midnight(i.due)) / DAY : NaN }
@@ -235,7 +238,7 @@ export default function Feed({ items, deptList, empList, empMap, meEmpId, readAt
      命中规则：部门筛选用直派部门或执行/归属员工所属部门；员工筛选用执行或归属人。
      排序按到期日升序，逾期自然靠前，没排期的在最后。 */
   const openList = useMemo(() => {
-    const pidOf = (i: Item) => i.execEmpId || i.empId || 0
+    const pidOf = (i: Item) => assigneeIdOf(i) || 0
     let v = items.filter(i => statusOf(i) !== 2)
     if (filter.kind === 'dept') v = v.filter(i => i.deptId === filter.id || empDeptMap.get(pidOf(i)) === filter.id)
     if (filter.kind === 'emp') v = v.filter(i => pidOf(i) === filter.id)
@@ -343,7 +346,7 @@ export default function Feed({ items, deptList, empList, empMap, meEmpId, readAt
         <div className="feed-none minestat">{openList.length + ' 件未完成'}</div>
         {openList.map(i => {
           /* 卡片主体人 = 执行或归属人：这件事谁在办。 */
-          const pid = i.execEmpId || i.empId || 0
+          const pid = assigneeIdOf(i) || 0
           const lead = pid ? empMap.get(pid) || '未指派' : '未指派'
           const doneBy = pid ? empMap.get(pid) || '成员' : '我'
           const submitter = i.subEmpId && i.subEmpId !== pid ? empMap.get(i.subEmpId) : undefined

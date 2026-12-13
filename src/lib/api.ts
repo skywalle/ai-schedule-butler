@@ -1,4 +1,4 @@
-import type { State } from './types'
+import type { Attachment, State } from './types.ts'
 
 /* 服务端状态同步：整体拉取、整体保存。 */
 const BASE = '/api'
@@ -102,6 +102,35 @@ export function getListLog(query: { action?: string; limit?: number; offset?: nu
   if (query.limit !== undefined) param.set('limit', String(query.limit))
   if (query.offset !== undefined) param.set('offset', String(query.offset))
   return request<{ logList: OpLog[] }>('/log?' + param.toString())
+}
+
+/* 附件上传：原始二进制流直传服务端，不走 JSON，也不沿用状态同步的 8 秒短超时。 */
+export async function uploadAttachment(file: File): Promise<Attachment> {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 60000)
+  try {
+    const res = await fetch(BASE + '/attachment?name=' + encodeURIComponent(file.name), {
+      method: 'POST',
+      headers: { 'Content-Type': file.type || 'application/octet-stream' },
+      body: file,
+      signal: ctrl.signal,
+    })
+    if (res.status === 401) {
+      location.href = '/api/auth/login'
+      throw new Error('登录已失效')
+    }
+    if (!res.ok) {
+      let detail = ''
+      try { detail = (await res.json())?.error || '' } catch { /* 非 JSON 错误体忽略 */ }
+      throw new Error(detail || '上传返回 ' + res.status)
+    }
+    return await res.json() as Attachment
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e)
+    throw new Error('上传「' + file.name + '」失败：' + why)
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 export function putState(state: State, clientId?: string) {

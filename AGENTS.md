@@ -39,13 +39,14 @@
 - 错误处理：不静默吞错；错误信息带上下文（文件名、序号、字段名）
 
 - 时间：时区处理用 luxon；锁死 Asia/Shanghai，不用运行环境本地时区
-- 业务时间戳约定为上海 wall-clock 的绝对毫秒；换算工具集中在 `src/lib/todo.js`
+- 业务时间戳约定为上海 wall-clock 的绝对毫秒；换算工具集中在 `src/lib/todo.ts`
 - 文件写入：用临时文件 + 重命名的原子写
 - 注释：中文注释解释"为什么"；不写复述代码的注释
-- 模块：使用 CommonJS；内置模块加 `node:` 前缀（如 `require('node:fs')`）
-- 文件首行写 `'use strict'`
+- 语言与模块：全仓库使用 TypeScript + ESM（Node >= 22.18 原生类型擦除运行）；内置模块加 `node:` 前缀（如 `import fs from 'node:fs'`）
+- 导入：相对导入必须写显式 `.ts` / `.tsx` 后缀；`__dirname` 改用 `import.meta.dirname`
+- 类型：改动后跑 `npm run typecheck`（`tsc -b`）；Node 直跑代码禁用 enum 等不可擦除语法
 - 字符串用单引号；语句末尾写分号
-- 大数字转数值前用 `toSafeInt` 校验（见 `src/common.js`）
-- 本地时间格式化用 `formatLocalDateTime`（见 `src/common.js`）
-- 原子写统一用 `atomicWriteJson`（见 `src/common.js`）
+- 大数字转数值前用 `toSafeInt` 校验（见 `server/src/common.ts`）
+- 本地时间格式化用 `formatLocalDateTime`（见 `server/src/common.ts`）
+- 原子写统一用 `atomicWriteJson`
 - 大数字：一律按字符串承载；转数值前先校验安全整数范围

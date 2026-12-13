@@ -6,6 +6,7 @@ export interface Item {
   /** 旧版单值分组，仅供 norm 迁移成 tagList 时读取，新代码一律用 tagList。 */
   g?: string
   deptId?: number
+  /** 旧版归属员工：任务面板已移除该入口，保留字段兼容旧数据与 MCP。 */
   empId?: number
   /** 执行员工：实际执行这条任务的人。 */
   execEmpId?: number
@@ -20,10 +21,23 @@ export interface Item {
   /** 最近改派执行人的时间戳：旧任务换执行人时刷新。 */
   assignAt?: number
   note?: string
+  /** 附件列表：二进制存服务端磁盘，任务只存元数据。 */
+  attachmentList?: Attachment[]
   /** 留言列表：动态页快速回复产生，随任务整包同步。 */
   replyList?: Reply[]
   /** 已完成番茄数。 */
   pomo?: number
+}
+
+/** 任务附件元数据：文件本体存服务端，随任务整包同步引用。 */
+export interface Attachment {
+  id: string
+  /** 原始文件名，用于展示与下载。 */
+  name: string
+  mime: string
+  /** 字节数。 */
+  size: number
+  url: string
 }
 
 /** 一条任务留言：谁、说什么、何时。 */

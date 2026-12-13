@@ -3,14 +3,18 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "test": "node --test src/lib/*.test.js",
+    "typecheck": "tsc -b",
+    "test": "node --test src/lib/*.test.ts",
     "preview": "vite preview",
-    "server": "node server/src/server.js",
-    "dev:server": "node --watch server/src/server.js",
-    "holiday": "node scripts/fetch-holiday.mjs"
+    "server": "node server/src/server.ts",
+    "dev:server": "node --watch server/src/server.ts",
+    "holiday": "node scripts/fetch-holiday.ts"
   },
   "dependencies": {
     "luxon": "^3.7.2",
@@ -18,6 +22,7 @@
     "react-dom": "^19.2.0"
   },
   "devDependencies": {
+    "@types/luxon": "^3.7.6",
     "@types/node": "^26.6.11",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",

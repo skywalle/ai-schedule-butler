@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
-import Kit from '../lib/kit.js'
-import Tool from '../lib/tool.js'
-import { getMe, getListUser, setRoleUser } from '../lib/api'
-import type { UserRole } from '../lib/api'
-import { bindSheet } from '../lib/bind.js'
-import { statusOf } from '../lib/todo.js'
-import { gcolor } from './Sidebar'
-import type { Dept, Emp, Item, State } from '../lib/types'
+import Kit from '../lib/kit.ts'
+import Tool from '../lib/tool.ts'
+import { getMe, getListUser, setRoleUser } from '../lib/api.ts'
+import type { UserRole } from '../lib/api.ts'
+import { bindSheet } from '../lib/bind.ts'
+import { assigneeIdOf, statusOf } from '../lib/todo.ts'
+import { gcolor } from './Sidebar.tsx'
+import type { Dept, Emp, Item, State } from '../lib/types.ts'
 
 const PEN = <svg viewBox="0 0 24 24"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/></svg>
 const X = <svg viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6L6 18" strokeLinecap="round" strokeWidth="2"/></svg>
@@ -70,9 +70,10 @@ export default function Team({ items, deptList, empList, onPatch, onBind }: {
   }
 
   const empOf = (id?: number) => empList.find(e => e.id === id)
-  /* 任务的归属部门：优先看员工所在部门，否则看直接挂的部门。 */
+  /* 任务的归属部门：优先看执行/归属员工所在部门，否则看直接挂的部门。 */
   const deptOfItem = (i: Item) => {
-    if (i.empId) { const e = empOf(i.empId); if (e) return e.deptId }
+    const pid = assigneeIdOf(i)
+    if (pid) { const e = empOf(pid); if (e) return e.deptId }
     return i.deptId || 0
   }
 
@@ -250,7 +251,7 @@ export default function Team({ items, deptList, empList, onPatch, onBind }: {
         {!empList.length && <div className="team-empty">添加员工后这里显示每个人的待办数。</div>}
         <div className="glist">
           {empList.map(e => {
-            const n = items.filter(i => i.empId === e.id && statusOf(i) !== 2).length
+            const n = items.filter(i => assigneeIdOf(i) === e.id && statusOf(i) !== 2).length
             const d = deptList.find(x => x.id === e.deptId)
             return (
               <div className="grow" key={e.id}>

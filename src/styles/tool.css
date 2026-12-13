@@ -249,7 +249,7 @@ body { overscroll-behavior-y: none }
 /* 关键字录入：# 触发建议，回车落成小圆片，点圆片删除。
    比 .field input 多一层类，盖掉默认的边框输入框样式。 */
 .taginput { position: relative; display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
-  min-height: 40px; padding: 5px 9px; background: var(--raised);
+  min-height: 40px; padding: 6px 9px; background: var(--raised);
   border: 1px solid var(--line); border-radius: var(--r-sm);
   transition: border-color var(--fast), background var(--fast) }
 .taginput:focus-within { border-color: var(--accent); background: var(--panel) }
@@ -260,7 +260,7 @@ body { overscroll-behavior-y: none }
   border: 1px solid var(--accent); border-radius: 999px; cursor: pointer }
 .tagchip i { font-style: normal; font-size: 10px; opacity: .55 }
 .tagchip:hover i { opacity: 1 }
-.field .taginput input { flex: 1; min-width: 100px; height: 28px; padding: 0;
+.field .taginput input { flex: 1; min-width: 100px; min-height: 0; height: 28px; padding: 0;
   background: transparent; border: 0; box-shadow: none }
 .field .taginput input:focus { background: transparent; border: 0; box-shadow: none }
 .tagsug { display: none; position: absolute; left: 0; right: 0; top: 100%; z-index: 30;
@@ -271,12 +271,17 @@ body { overscroll-behavior-y: none }
   background: none; border: 0; font: inherit; font-size: 13px; color: var(--ink); cursor: pointer }
 .tagsug button:hover { background: var(--accent-soft); color: var(--accent) }
 
-/* 日期输入：文本框 + 小月历弹层。原生 date 输入显示格式跟随浏览器区域
-   设置（中文 Chrome 显示 2026/11/17），所以用文本框保证 yyyy-mm-dd。 */
-.datewrap { position: relative; display: flex; gap: 6px }
-.datewrap > input { flex: 1; font-family: var(--mono) }
-.dtpick { width: 40px; height: 40px; border-color: var(--line); background: var(--raised) }
-.dtpick:hover { color: var(--ink); border-color: var(--accent) }
+/* 日期输入：点击文本框直接弹出小月历，图标内嵌在输入框右侧。
+   原生 date 输入显示格式跟随浏览器区域设置，所以用文本框保证 yyyy-mm-dd。 */
+.datewrap { position: relative }
+.datewrap > input { display: block; padding-right: 34px; font-family: var(--mono) }
+.dticon {
+  position: absolute; right: 11px; top: 50%; transform: translateY(-50%);
+  width: 15px; height: 15px; color: var(--faint); pointer-events: none;
+  transition: color var(--fast);
+}
+.dticon svg { display: block; width: 100%; height: 100% }
+.datewrap:focus-within .dticon { color: var(--accent) }
 .calpop {
   position: absolute; top: calc(100% + 6px); left: 0; z-index: 10;
   width: 258px; padding: 10px;

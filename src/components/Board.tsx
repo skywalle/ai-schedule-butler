@@ -1,8 +1,8 @@
-import Tool from '../lib/tool.js'
-import { QUADS, TODAY, dueText, midnight, quadOf, tagListOf } from '../lib/todo.js'
-import { getPomoCount } from '../lib/pomo.js'
-import { PomoInline, type PomoCtl } from './PomoDock'
-import type { Item, State } from '../lib/types'
+import Tool from '../lib/tool.ts'
+import { QUADS, TODAY, assigneeIdOf, dueText, midnight, quadOf, tagListOf } from '../lib/todo.ts'
+import { getPomoCount } from '../lib/pomo.ts'
+import { PomoInline, type PomoCtl } from './PomoDock.tsx'
+import type { Item, State } from '../lib/types.ts'
 
 const CHECK = <svg viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5" /></svg>
 const TOMATO = (
@@ -145,7 +145,8 @@ export default function Board({ items, titles, empMap, deptMap, onToggle, onEdit
             <div className="quadlist">
               {!list.length && <div className="quadempty">空。拖进来，或点右上角 + 添加</div>}
               {list.map(i => {
-                const who = i.empId ? empMap.get(i.empId) : i.deptId ? deptMap.get(i.deptId) : ''
+                const pid = assigneeIdOf(i)
+                const who = pid ? empMap.get(pid) : i.deptId ? deptMap.get(i.deptId) : ''
                 return (
                 <div key={i.id} className="qcard" data-id={i.id}
                      onPointerDown={dragTo(i, onMove)}>

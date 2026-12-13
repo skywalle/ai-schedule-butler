@@ -1,9 +1,9 @@
 /* 完成热力格：列是周，行是周一到周日，和上面那本月历同一个起点。
    一年太长，手账只回看 18 周 —— 340px 的边栏里，再多一列格子就该眯眼看了。 */
 import { useState } from 'react'
-import { TODAY, fmtDate, shYmd } from '../lib/todo.js'
-import { DAYS, WEEKS, counts, level, streak } from '../lib/heat.js'
-import type { Item } from '../lib/types'
+import { TODAY, fmtDate, shYmd } from '../lib/todo.ts'
+import { DAYS, WEEKS, counts, level, streak } from '../lib/heat.ts'
+import type { Item } from '../lib/types.ts'
 
 const WDL = ['一', '', '三', '', '五', '', '']
 
