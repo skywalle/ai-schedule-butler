@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { WD, assigneeIdOf, dayTs, matchTitle, parseDateText, visible, wdOf } from './todo.ts';
+import { WD, assigneeIdOf, dayTs, matchTitle, parseDateText, parseDoneAt, parseDoneTitle, visible, wdOf } from './todo.ts';
 import type { Item } from './types.ts';
 
 /* 2026-12-07 至 2026-12-13 是周一到周日，用已知日期钉死 wdOf 的口径。
@@ -79,4 +79,25 @@ test('parseDateText 拒绝不存在的日期与非法文本', () => {
   for (const s of ['2026-02-30', '2026-13-01', '2026-00-10', '', '明天', '26-12-25']) {
     assert.equal(parseDateText(s), null, s);
   }
+});
+
+test('parseDoneTitle 提取关键字与象限，保留「完成」等正常动词与日期词', () => {
+  assert.deepEqual(parseDoneTitle('昨天 完成周报 #工作 重要'),
+    { t: '昨天 完成周报', q: 2, tagList: ['工作'] });
+  assert.deepEqual(parseDoneTitle('修 bug #工作 #紧急 紧急 重要'),
+    { t: '修 bug', q: 1, tagList: ['工作', '紧急'] });
+  assert.deepEqual(parseDoneTitle('#工作'), { t: '', q: 4, tagList: ['工作'] });
+});
+
+test('parseDoneAt 组合上海日期与时刻，拒绝非法日期和越界时刻', () => {
+  const base = dayTs(2026, 11, 13);
+  assert.equal(parseDoneAt('2026-12-13', '00:00'), base);
+  assert.equal(parseDoneAt('2026-12-13', '9:00'), base + 9 * 3600e3);
+  assert.equal(parseDoneAt('2026-12-13', '09:30'), base + 9.5 * 3600e3);
+  assert.equal(parseDoneAt('2026-12-13', '23:59'), base + (24 * 60 - 1) * 60e3);
+  const badList: [string, string][] = [
+    ['2026-02-30', '09:00'], ['', '09:00'], ['2026-12-13', ''],
+    ['2026-12-13', '24:00'], ['2026-12-13', '9:60'], ['2026-12-13', '九点'],
+  ];
+  for (const [d, tm] of badList) assert.equal(parseDoneAt(d, tm), null, d + ' ' + tm);
 });

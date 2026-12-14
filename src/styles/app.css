@@ -635,21 +635,53 @@
 .tag.doing{ color:var(--accent); border-color:color-mix(in srgb, var(--accent) 40%, transparent) }
 
 /* ── 动态页：完成时间线 ──────────────────────────────────────────────────
-   正文内部三栏：左列动态流按天分组，中列 @我的 + 已完成清单，右列统计。 */
+   正文内部三栏：左列动态流按天分组，中列 @我的 + 已完成清单；
+   右列自上而下放快速添加框、补记已完成卡与统计，不再用通栏录入条压顶。 */
 .feed2{ padding:16px 20px 20px; width:100% }
 .feed-cols{ display:grid; grid-template-columns:1fr 460px 320px; gap:24px; align-items:start }
+.feed-add{ grid-column:3; grid-row:1; max-width:none; margin:0 }
+.feed-filter{ grid-column:1 / 3; grid-row:1; padding:2px 2px 6px }
+.feed-flow{ grid-column:1; grid-row:2 }
+.feed-at{ grid-column:2; grid-row:2 }
+.feed-side{ grid-column:3; grid-row:2 }
+.feed-flow,.feed-at,.feed-side{ min-width:0 }
+.feed-add input{ min-width:0 }
 @media (min-width:1400px){ .feed2{ padding:20px 32px 24px } .feed-cols{ gap:32px } }
 @media (max-width:1200px){
   .feed-cols{ grid-template-columns:1fr 320px }
-  .feed-at{ grid-column:1; grid-row:4 }
+  .feed-add{ grid-column:2; grid-row:1 }
+  .feed-filter{ grid-column:1; grid-row:1 }
+  .feed-flow{ grid-column:1; grid-row:2 }
+  .feed-at{ grid-column:1; grid-row:3 }
+  .feed-side{ grid-column:2; grid-row:2 / span 2 }
 }
-@media (max-width:900px){ .feed-cols{ grid-template-columns:1fr; gap:16px } .feed-at{ grid-column:auto; grid-row:auto } }
-.feed-add,.feed-filter{ grid-column:1 / -1 }
-.feed-flow,.feed-at,.feed-side{ min-width:0 }
-.feed-add{ max-width:none; margin:0 0 12px }
-.feed-filter{ padding:2px 2px 6px }
+@media (max-width:900px){
+  .feed-cols{ grid-template-columns:1fr; gap:16px }
+  .feed-add,.feed-filter,.feed-flow,.feed-at,.feed-side{ grid-column:auto; grid-row:auto }
+  .feed-add{ margin-bottom:4px }
+}
 .chipsep{ width:1px; align-self:stretch; background:var(--line); margin:0 2px }
 .feed-none{ font-size:12px; color:var(--faint); padding:8px 2px }
+/* 右栏补记已完成卡：常驻在「这一周」上方，打开页面即可直接填写。 */
+.feed-done-card{ padding:12px; border:1px solid var(--line); border-radius:var(--r);
+  background:var(--panel); display:flex; flex-direction:column; gap:7px }
+.feed-done-card-h{ margin-bottom:2px; font-size:12px; font-weight:600; color:var(--ink) }
+.feed-done-title-in{ width:100%; min-width:0; font:inherit; font-size:13.5px; min-height:36px;
+  padding:7px 11px; color:var(--ink); background:var(--raised); border:1px solid var(--line);
+  border-radius:var(--r-sm); outline:none; transition:border-color var(--fast), background var(--fast) }
+.feed-done-title-in:focus{ border-color:var(--accent); background:var(--panel) }
+.feed-done-label{ font-size:11px; color:var(--faint) }
+.feed-done-emps{ gap:6px }
+.feed-done-emps .chip{ font-size:11px; padding:2px 8px }
+.feed-done-submit{ width:100%; height:34px; margin-top:3px; border-radius:var(--r-sm); font-size:12.5px }
+.datetime-wrap{ display:flex; gap:6px; align-items:center; width:100% }
+.datetime-wrap .datewrap{ flex:1; min-width:0 }
+.datetime-wrap .datewrap > input{ width:100%; min-width:0 }
+.datetime-wrap input{ min-height:32px; height:32px; padding:4px 8px; font-size:12px;
+  font-family:var(--mono); color:var(--ink); background:var(--raised);
+  border:1px solid var(--line); border-radius:var(--r-sm); outline:none }
+.datetime-wrap input:focus{ border-color:var(--accent); background:var(--panel) }
+.datetime-wrap input[type="time"]{ width:96px; flex:none; min-width:0; padding-right:4px }
 /* 中栏已完成清单：限高内滚，长清单不把统计卡顶出视口。 */
 .fddone{ max-height:46vh; overflow-y:auto; margin-bottom:14px }
 .fddonerow{ display:flex; gap:9px; align-items:flex-start; padding:6px; border-radius:var(--r) }

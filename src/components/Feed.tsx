@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 import { DAY, TODAY, assigneeIdOf, dueText, fmtDate, fmtTime, isNewAssign, midnight, statusOf } from '../lib/todo.ts'
 import { gcolor } from './Sidebar.tsx'
+import FeedDoneAdd, { type DoneDraft } from './FeedDoneAdd.tsx'
 import type { Dept, Emp, Item, Reply } from '../lib/types.ts'
 
 const CHECK = <svg viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5" /></svg>
@@ -182,7 +183,7 @@ function FollowCard({ item, lead, submitter, doneText, fresh, meEmpId, readAt, e
 
 /* 动态页：全部 = 部门/个人的未完成事项流；@我的 = 执行或归属是我的任务；
    我提交的 = 我交出去的任务。已完成的事项不进主流，由中栏已完成清单承接。 */
-export default function Feed({ items, deptList, empList, empMap, meEmpId, readAt, newsCount, atNewsCount, onEdit, onAdd, onReply, onToggle, onDelete }: {
+export default function Feed({ items, deptList, empList, empMap, meEmpId, readAt, newsCount, atNewsCount, onEdit, onAdd, onAddDone, onReply, onToggle, onDelete }: {
   items: Item[]
   deptList: Dept[]
   empList: Emp[]
@@ -197,6 +198,8 @@ export default function Feed({ items, deptList, empList, empMap, meEmpId, readAt
   atNewsCount: number
   onEdit: (i: Item) => void
   onAdd: (text: string) => void
+  /** 内嵌补记条提交：直接把做完的任务建为「已完成」，成功返回 true。 */
+  onAddDone: (draft: DoneDraft) => boolean
   onReply: (item: Item, text: string) => void
   /** 右栏已完成清单的勾选框：取消完成回到待完成。 */
   onToggle: (i: Item) => void
@@ -300,7 +303,7 @@ export default function Feed({ items, deptList, empList, empMap, meEmpId, readAt
   const freshReply = (i: Item) =>
     (i.replyList || []).some(r => r.at > readAt && r.empId !== meEmpId)
 
-  /* 录入条常驻在动态流上方，空清单时也能直接添加。 */
+  /* 录入条在桌面/平板端经网格放到右栏顶部，手机端仍在动态流上方。 */
   return (
     <div className="feed2">
       <div className="feed-cols">
@@ -442,8 +445,9 @@ export default function Feed({ items, deptList, empList, empMap, meEmpId, readAt
         )}
       </div>
 
-      {/* 正文右栏：只留统计卡，不随左侧标签页切换。 */}
+      {/* 正文右栏：顶部补记已完成卡 + 统计卡，不随左侧标签页切换。 */}
       <aside className="feed-side">
+        <FeedDoneAdd empList={empList} meEmpId={meEmpId} onAddDone={onAddDone} />
         <div className="grouphead"><span>这一周</span></div>
         <div className="wkstat">
           <div><b>{stat.weekN}</b><i>本周完成</i></div>

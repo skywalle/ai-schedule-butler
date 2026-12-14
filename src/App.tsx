@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Kit from './lib/kit.ts'
 import Tool from './lib/tool.ts'
 import { editItem, newItem } from './lib/edit.ts'
-import { SORTS, TODAY, DAY, assigneeIdOf, dueText, fmtDate, isNewAssign, matchTitle, midnight, parseInput, statusOf, tagListOf, visible } from './lib/todo.ts'
+import { SORTS, TODAY, DAY, assigneeIdOf, dueText, fmtDate, isNewAssign, matchTitle, midnight, parseDoneTitle, parseInput, statusOf, tagListOf, visible } from './lib/todo.ts'
 import { getBreakMin, makeBreakRun, makeFocusRun, nextFocusRun } from './lib/pomo.ts'
 import { getMe, postLog, bindEmp } from './lib/api.ts'
 import { useStateSync } from './lib/use-state-sync.ts'
@@ -17,6 +17,7 @@ import ListSearch from './components/ListSearch.tsx'
 import BigCalendar from './components/BigCalendar.tsx'
 import Progress from './components/Progress.tsx'
 import Feed from './components/Feed.tsx'
+import type { DoneDraft } from './components/FeedDoneAdd.tsx'
 import LogView from './components/Log.tsx'
 import Team from './components/Team.tsx'
 import Planner from './components/Planner.tsx'
@@ -237,6 +238,26 @@ export default function App() {
     logOp('quick-add', { id, t: parsed.t })
     Tool.sound.pop(); Tool.haptic(10)
     Kit.toast('已添加')
+  }
+
+  /* 动态页内嵌补记：不弹面板，直接以已完成入库，完成时间取补记条所选时刻。
+     到期日留空（徽标显示「未排期」），需要提前/逾期口径时再进详情补日期。 */
+  const quickAddDone = (draft: DoneDraft): boolean => {
+    const parsed = parseDoneTitle(draft.t)
+    if (!parsed.t) { Kit.toast('只识别到标记，没写要做什么'); return false }
+    const id = live.current.nid
+    patch(s => ({
+      ...s,
+      items: [{ id: s.nid, t: parsed.t, due: 0, quad: parsed.q,
+                status: 2, done: true, at: draft.at, tagList: parsed.tagList,
+                createdAt: Date.now(),
+                execEmpId: draft.execEmpId, subEmpId: boundEmpId || undefined } as Item, ...s.items],
+      nid: s.nid + 1,
+    }))
+    logOp('quick-add', { id, t: parsed.t }, { status: 2, at: draft.at })
+    Tool.sound.pop(); Tool.haptic(10)
+    Kit.toast('已补记完成')
+    return true
   }
 
   /* 动态页/任务面板快速回复：留言追加到任务 replyList，随整包防抖同步；
@@ -547,7 +568,7 @@ export default function App() {
 
           {view === 'feed' && <Feed items={scoped} deptList={deptList} empList={empList} empMap={empMap}
                     meEmpId={boundEmpId} readAt={feedReadAt} newsCount={newsSub} atNewsCount={newsAt}
-                    onEdit={edit} onAdd={quickAdd} onReply={reply} onToggle={toggle} onDelete={del} />}
+                    onEdit={edit} onAdd={quickAdd} onAddDone={quickAddDone} onReply={reply} onToggle={toggle} onDelete={del} />}
 
           {view === 'log' && <LogView />}
 

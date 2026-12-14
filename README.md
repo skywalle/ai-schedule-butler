@@ -12,7 +12,7 @@
 - **三列看板**：待完成 / 进行中 / 已完成，支持拖拽排序（pointer events，移动端可用）
 - **分桶清单**：逾期 / 今天 / 明天 / 以后 / 没排期 / 已完成，支持筛选与四种排序
 - **月历视图**：总览与改期，标注放假日与调休日（内置国务院放假安排数据）
-- **动态**：未完成事项流按到期日排序，逾期自动靠前；「@我的」常驻中栏，「我提交的」单独一页；已完成清单可一键取消完成；备注预览与留言线程，任务面板也能就地回复
+- **动态**：未完成事项流按到期日排序，逾期自动靠前；「@我的」常驻中栏，「我提交的」单独一页；已完成清单可一键取消完成；右栏补记卡回车即建已完成，保留日期与执行人便于连续补记；备注预览与留言线程，任务面板也能就地回复
 - **番茄钟**：25 分钟专注、5 分钟休息、每 4 个一轮长休；会话随整状态同步，刷新与换标签页可续跑；卡片内嵌与悬浮坞两种形态
 - **进度统计**：四项计数、近 7 天柱图、18 周完成热力格
 - **团队管理**：部门与员工的增删改，任务面板可指派部门、执行员工与提交员工；员工可自助绑定群晖 SSO 用户名，部门员工仅管理员可改
@@ -168,6 +168,19 @@ cd server && npm run mcp
 node <项目路径>/server/src/mcp/server.ts
 ```
 
+客户端配置示例（如 Kimi Code、Claude Desktop）：
+
+```json
+{
+  "mcpServers": {
+    "todo-day": {
+      "command": "node",
+      "args": ["/绝对路径/ai-schedule-butler/server/src/mcp/server.ts"]
+    }
+  }
+}
+```
+
 补充说明：
 
 - 服务名 `todo-day`，当前版本 `1.2.0`；依赖 Node 22.18+ 原生运行 TypeScript。
@@ -204,12 +217,12 @@ src/
   main.tsx              React 挂载
   App.tsx               壳：侧边栏、视图切换、同步逻辑、导出
   components/           Sidebar / Planner / Board / Kanban / List / ListSearch /
-                        BigCalendar / Progress / Feed / Team / PomoDock / Log
+                        BigCalendar / Progress / Feed / FeedDoneAdd / Team / PomoDock / Log
   lib/
     api.ts              服务端状态同步与附件上传客户端
     attachment.ts       附件纯逻辑：类型/大小校验、体积格式化
     attachment-panel.ts 任务附件面板：多选上传、粘贴截图、大图预览与文档下载
-    date-input.ts       日期输入解析与格式化
+    date-input.ts       日期录入框与日期+时刻组合录入
     use-state-sync.ts   状态同步 Hook：启动拉取、防抖推送、SSE 订阅、轮询兜底
     state-sync.ts       整包同步纯逻辑：拉取门禁、状态比对（忽略运行中番茄钟派生毫秒）
     route.ts            地址栏路由：/<id> 路径 ↔ 视图

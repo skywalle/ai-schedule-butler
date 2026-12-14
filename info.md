@@ -22,7 +22,8 @@ index.html            入口；#root 用 display:contents，不破坏 body 的�
 src/main.tsx          React 挂载（StrictMode）
 src/App.tsx           壳：侧边栏、八视图切换（URL 路由）、同步逻辑、导出
 src/components/
-  Feed.tsx            动态页：三栏（事项流 / @我的+已完成 / 统计）
+  Feed.tsx            动态页：三栏（事项流 / @我的+已完成 / 补记卡+统计）
+  FeedDoneAdd.tsx     动态页右栏补记已完成卡：回车入库，保留日期与执行人
   Log.tsx             操作日志页：动作筛选、分页
   Planner.tsx         规划页：今日待办，页内回车即添加
   Board.tsx           四象限看板
@@ -45,7 +46,7 @@ src/lib/
   bind.ts            自助绑定员工面板
   heat.ts            热力格数据：种子化历史 + 真实完成数，streak / best / recent
   edit.ts            编辑抽屉（Tool.sheet）：含部门/员工指派与就地回复
-  date-input.ts      任务日期录入框：点击输入框直接弹出小月历，支持手动输入
+  date-input.ts      任务日期录入框：点击输入框直接弹出小月历；补记条支持日期+时刻组合
   kit.ts             主题、分段控件、toast、种子随机、CSV、数字格式化
   tool.ts            海报（Canvas 2D）、分享链接、屏幕栈、sheet、合成音效、导出条
   types.ts           Item / Reply / PomoRun / State / Dept / Emp / Attachment 类型
@@ -99,5 +100,5 @@ MCP 直写数据库后调 `notify.ts` 回环 `POST /api/state/notify`，触发�
 
 接入方式：在 MCP 客户端注册 stdio server，命令
 `node /home/skywalle/code/webstrom/dgj-ai-studio/server/src/mcp/server.ts`
-（工作目录不限，数据库连接走环境变量默认值或 `MYSQL_*`）。
+（工作目录不限；启动自动加载 `server/.env`，数据库连接走环境变量默认值或 `MYSQL_*`；客户端 `mcpServers` 配置 JSON 示例见 README「MCP 服务」）。
 工具调用串行执行；整状态替换模型下，MCP 写入与浏览器同时编辑存在覆盖风险。

@@ -94,6 +94,28 @@ export function parseInput(raw: string) {
   return { t, due, q, st, tagList: tagList.length ? tagList : ['生活'] };
 }
 
+/* 补记已完成任务的标题解析：只剥 #关键字 与 重要/紧急，不碰日期词，
+   也不删「完成」二字，避免「完成周报」这类正常标题被削掉。 */
+export function parseDoneTitle(raw: string) {
+  let t = raw.trim();
+  const imp = !/不重要/.test(t) && /重要/.test(t);
+  const urg = !/不紧急/.test(t) && /紧急/.test(t);
+  const q: 1 | 2 | 3 | 4 = imp && urg ? 1 : imp ? 2 : urg ? 3 : 4;
+  const tagList = [...new Set((t.match(/#\S+/g) || []).map(x => x.slice(1)))];
+  t = t.replace(/#\S+/g, ' ').replace(/不重要|不紧急|重要|紧急/g, ' ').replace(/\s+/g, ' ').trim();
+  return { t, q, tagList };
+}
+
+/* 补记完成时间：上海当天零点 + HH:mm 时刻。上海 UTC+8 无夏令时，可直接加毫秒；
+   日期不存在或时刻越界时返回 null。 */
+export function parseDoneAt(dateStr: string, timeStr: string): number | null {
+  const day = parseDateText(dateStr);
+  if (day === null) return null;
+  const m = timeStr.trim().match(/^(\d{1,2}):([0-5]\d)$/);
+  if (!m || +m[1] > 23) return null;
+  return day + (+m[1] * 60 + +m[2]) * 60e3;
+}
+
 /* 状态：0 待完成 / 1 进行中 / 2 已完成。旧数据没有 status 字段的，
    用 done 布尔兜底 —— true → 2，否则 → 0。 */
 export const STATUSES: { k: 0 | 1 | 2; n: string }[] = [

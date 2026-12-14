@@ -58,6 +58,8 @@ function detailText(log: OpLog): string {
     case 'reply':
     case 'mcp-reply':
       return d.text ? '“' + String(d.text).slice(0, 30) + '”' : ''
+    case 'quick-add':
+      return d.status === 2 ? '直接建为已完成' : ''
     case 'mcp-bind':
       return d.ssoUser ? '绑定 ' + String(d.ssoUser) : '解除绑定'
     case 'edit':

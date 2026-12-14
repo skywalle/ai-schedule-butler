@@ -1,7 +1,7 @@
 /* 日期录入框：文本框可手动输入，聚焦或点击直接在输入框下方弹出小月历。
    原生 date 输入显示格式跟随浏览器区域设置，所以保留文本框 + 内嵌图标。 */
 import Tool from './tool.ts';
-import { DAY, TODAY, WD, dayTs, fmtDate, parseDateText, shYmd, wdOf } from './todo.ts';
+import { DAY, TODAY, WD, dayTs, fmtDate, fmtTime, parseDateText, parseDoneAt, shYmd, wdOf } from './todo.ts';
 import { getInfoHoliday } from './holiday.ts';
 
 const T = Tool;
@@ -92,6 +92,31 @@ export function dateInput({ initialDue = 0 }: { initialDue?: number } = {}) {
     el: wrap,
     getDue(): number | null {
       return dt.value.trim() ? parseDateText(dt.value) : 0;
+    },
+    setDue: pick,
+    destroy: closeCal,
+  };
+}
+
+/* 日期 + 时刻组合录入：给动态页内嵌补记条用。
+   日期复用 dateInput 的小月历，时刻用原生 time 输入，读值时合成上海时间戳。 */
+export function dateTimeInput({ initialAt = Date.now() }: { initialAt?: number } = {}) {
+  const wrap = T.el('div', { class: 'datetime-wrap' });
+  const dayIn = dateInput({ initialDue: initialAt });
+  const timeIn = T.el('input', {
+    type: 'time', value: fmtTime(initialAt), 'aria-label': '完成时刻',
+  }) as HTMLInputElement;
+  wrap.append(dayIn.el, timeIn);
+
+  return {
+    el: wrap,
+    getAt(): number | null {
+      const day = dayIn.getDue();
+      if (!day) return null;
+      return parseDoneAt(fmtDate(day), timeIn.value);
+    },
+    destroy() {
+      dayIn.destroy();
     },
   };
 }
