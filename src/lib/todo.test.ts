@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { WD, assigneeIdOf, dayTs, matchTitle, parseDateText, parseDoneAt, parseDoneTitle, visible, wdOf } from './todo.ts';
+import { WD, assigneeIdOf, dayTs, matchTitle, parseDateText, parseDoneAt, parseDoneTitle, parseInput, visible, wdOf } from './todo.ts';
 import type { Item } from './types.ts';
 
 /* 2026-12-07 至 2026-12-13 是周一到周日，用已知日期钉死 wdOf 的口径。
@@ -100,4 +100,18 @@ test('parseDoneAt 组合上海日期与时刻，拒绝非法日期和越界时�
     ['2026-12-13', '24:00'], ['2026-12-13', '9:60'], ['2026-12-13', '九点'],
   ];
   for (const [d, tm] of badList) assert.equal(parseDoneAt(d, tm), null, d + ' ' + tm);
+});
+
+test('parseInput 英文关键字统一转大写，中文与混排不受影响', () => {
+  const r1 = parseInput('写周报 #work');
+  assert.deepEqual(r1.tagList, ['WORK']);
+  const r2 = parseInput('买牛奶 #生活');
+  assert.deepEqual(r2.tagList, ['生活']);
+  const r3 = parseInput('修 bug #bug-fix #工作 重要');
+  assert.deepEqual(r3.tagList, ['BUG-FIX', '工作']);
+});
+
+test('parseDoneTitle 英文关键字统一转大写，中文不受影响', () => {
+  const r = parseDoneTitle('修 bug #bug #工作');
+  assert.deepEqual(r.tagList, ['BUG', '工作']);
 });

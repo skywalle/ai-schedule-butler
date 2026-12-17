@@ -63,6 +63,9 @@ const toDue = (dueDay?: string): number => {
   return Number.isNaN(ts) ? 0 : ts;
 };
 
+/* 历史数据 NEO 大小写混用，统一归一成 NEO，避免侧栏拆成两个关键字。 */
+const normKw = (kw: string): string => kw.toLowerCase() === 'neo' ? 'NEO' : kw;
+
 /* 标题前缀即用户自己的分组约定：「洛克-xxx」→ 洛克，「【九回】xxx」→ 九回。 */
 const keywordOf = (raw: string): string => {
   let t = raw.trim();
@@ -71,7 +74,16 @@ const keywordOf = (raw: string): string => {
   const m = t.match(/^(.{1,12}?)[-－—]/);
   if (!m) return '';
   const kw = m[1].trim();
-  return kw && kw.length <= 8 && !/[\s]/.test(kw) ? kw : '';
+  return kw && kw.length <= 8 && !/[\s]/.test(kw) ? normKw(kw) : '';
+};
+
+/* 【关键字】改成 #关键字 开头；中间留空格，避免被前端 #\S+ 规则吞掉正文。 */
+const titleOf = (raw: string): string => {
+  const t = raw.trim();
+  const b = t.match(/^【(.+?)】\s*([\s\S]*)$/);
+  if (!b) return t;
+  const kw = normKw(b[1]);
+  return b[2] ? `#${kw} ${b[2]}` : `#${kw}`;
 };
 
 /* 子任务折进父任务备注，清单保持一层。 */
@@ -106,17 +118,17 @@ let nid = 1;
 for (const id of orderList) {
   const task = entityMap[id];
   if (!task) continue;
-  const title = (task.title || '').trim();
-  if (!title) { skipped++; continue; }
+  const rawTitle = (task.title || '').trim();
+  if (!rawTitle) { skipped++; continue; }
   const tagIds = task.tagIds || [];
   const done = !!task.isDone;
-  const kw = keywordOf(title);
+  const kw = keywordOf(rawTitle);
   if (kw) kwMap.set(kw, (kwMap.get(kw) || 0) + 1);
   const quad = quadOf(tagIds);
   if (quad) quadMap.set(quad, (quadMap.get(quad) || 0) + 1);
 
   const item: Item = {
-    id: nid++, t: title, due: toDue(task.dueDay),
+    id: nid++, t: titleOf(rawTitle), due: toDue(task.dueDay),
     tagList: kw ? [kw] : [],
     status: done ? 2 : (tagIds.includes('KANBAN_IN_PROGRESS') ? 1 : 0),
     done,

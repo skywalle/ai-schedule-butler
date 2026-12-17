@@ -59,9 +59,14 @@ function dragCard(item: Item, onReschedule: (id: number, ts: number) => void,
       const el = document.elementFromPoint(ev.clientX, ev.clientY)
       overCol = el?.closest('.pcol') as HTMLElement | null
       if (overCol && overCol.dataset.due !== 'late') {
+        /* 右侧每天一行，卡片区横向排列，按横向中点判断插入位置。 */
+        const rowMode = !!overCol.closest('.pweek')
         const cards = [...overCol.querySelectorAll('.pcard:not(.ph)')] as HTMLElement[]
         before = cards.find(c => {
-          const b = c.getBoundingClientRect(); return ev.clientY < b.top + b.height / 2
+          const b = c.getBoundingClientRect()
+          if (!rowMode) return ev.clientY < b.top + b.height / 2
+          if (ev.clientY < b.top) return true
+          return ev.clientY <= b.bottom && ev.clientX < b.left + b.width / 2
         }) || null
       } else {
         before = null
@@ -161,26 +166,28 @@ export default function Planner({ items, empMap, deptMap, onToggle, onEdit, onPo
         </div>
       </section>
 
-      {dayList.map(ts => {
-        const list = items.filter(i => midnight(i.due) === ts)
-        const isToday = ts === TODAY
-        return (
-          <section key={ts} className={'pcol' + (isToday ? ' today' : '')} data-due={ts}>
-            <header className="phead">
-              <span className={'pico' + (isToday ? ' sun' : '')}>{SUN}</span>
-              <b>{'周' + '日一二三四五六'[wdOf(ts)]}</b>
-              <span className="pd">{fmtDate(ts).slice(5).replace('-', '/')}</span>
-              {isToday ? <i className="ptag">今天</i> : null}
-              <span className="n">{list.filter(i => statusOf(i) !== 2).length}</span>
-            </header>
-            <button className="padd" onClick={() => onAdd(ts)}>{PLUS} 添加</button>
-            <div className="plist">
-              {!list.length && <div className="kempty">没有任务</div>}
-              {list.map(i => card(i, false))}
-            </div>
-          </section>
-        )
-      })}
+      <div className="pweek">
+        {dayList.map(ts => {
+          const list = items.filter(i => midnight(i.due) === ts)
+          const isToday = ts === TODAY
+          return (
+            <section key={ts} className={'pcol' + (isToday ? ' today' : '')} data-due={ts}>
+              <header className="phead">
+                <span className={'pico' + (isToday ? ' sun' : '')}>{SUN}</span>
+                <b>{'周' + '日一二三四五六'[wdOf(ts)]}</b>
+                <span className="pd">{fmtDate(ts).slice(5).replace('-', '/')}</span>
+                {isToday ? <i className="ptag">今天</i> : null}
+                <span className="n">{list.filter(i => statusOf(i) !== 2).length}</span>
+              </header>
+              <button className="padd" onClick={() => onAdd(ts)}>{PLUS} 添加</button>
+              <div className="plist">
+                {!list.length && <div className="kempty">没有任务</div>}
+                {list.map(i => card(i, false))}
+              </div>
+            </section>
+          )
+        })}
+      </div>
     </div>
   )
 }

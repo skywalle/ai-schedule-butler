@@ -38,7 +38,7 @@ function scanInput(raw?: string) {
   const imp = !/不重要/.test(t) && /重要/.test(t);
   const urg = !/不紧急/.test(t) && /紧急/.test(t);
   const doing = /进行中|doing/i.test(t);
-  const tagList = [...new Set((t.match(/#\S+/g) || []).map(x => x.slice(1)))];
+  const tagList = [...new Set((t.match(/#\S+/g) || []).map(x => x.slice(1).toUpperCase()))];
   return {
     quad: (imp && urg ? 1 : imp ? 2 : urg ? 3 : 4) as 1 | 2 | 3 | 4,
     status: (doing ? 1 : 0) as 0 | 1,
@@ -76,8 +76,9 @@ function tagInput({ initialTagList = [], allTagList = [] }: { initialTagList?: s
     paint();
   };
   const add = (raw: string) => {
-    /* 关键字必须 # 开头：剥掉一个前导 #，再按空白拆成多个。 */
-    const kwList = String(raw || '').replace(/^#/, '').trim().split(/\s+/).filter(Boolean);
+    /* 关键字必须 # 开头：剥掉一个前导 #，再按空白拆成多个。
+       英文一律转大写，与速加口径一致。 */
+    const kwList = String(raw || '').replace(/^#/, '').trim().split(/\s+/).filter(Boolean).map(x => x.toUpperCase());
     for (const kw of kwList) if (!tagSet.includes(kw)) tagSet.push(kw);
     inp.value = '';
     hideSug();
@@ -88,7 +89,7 @@ function tagInput({ initialTagList = [], allTagList = [] }: { initialTagList?: s
     const m = inp.value.match(/#(\S*)$/);
     if (!m) return hideSug();
     const q = m[1];
-    const cand = allTagList.filter(kw => !tagSet.includes(kw) && (!q || kw.includes(q)));
+    const cand = allTagList.filter(kw => !tagSet.includes(kw) && (!q || kw.toUpperCase().includes(q.toUpperCase())));
     if (!cand.length) return hideSug();
     sug.innerHTML = '';
     for (const kw of cand.slice(0, 8)) {

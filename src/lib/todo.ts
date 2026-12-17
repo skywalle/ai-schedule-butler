@@ -87,8 +87,9 @@ export function parseInput(raw: string) {
     const m = t.match(re);
     if (m){ due = fn(m); t = t.replace(m[0], ' '); break }
   }
-  /* 所有 # 关键字都收集：一条 todo 可挂多个，聚合时各自计数。 */
-  const tagList = [...new Set((t.match(/#\S+/g) || []).map(x => x.slice(1)))];
+  /* 所有 # 关键字都收集：一条 todo 可挂多个，聚合时各自计数。
+     英文一律转大写：大小写混杂会把同一关键字拆成两个。 */
+  const tagList = [...new Set((t.match(/#\S+/g) || []).map(x => x.slice(1).toUpperCase()))];
   t = t.replace(/#\S+/g, ' ');
   t = t.replace(/\s+/g,' ').trim();
   return { t, due, q, st, tagList: tagList.length ? tagList : ['生活'] };
@@ -101,7 +102,7 @@ export function parseDoneTitle(raw: string) {
   const imp = !/不重要/.test(t) && /重要/.test(t);
   const urg = !/不紧急/.test(t) && /紧急/.test(t);
   const q: 1 | 2 | 3 | 4 = imp && urg ? 1 : imp ? 2 : urg ? 3 : 4;
-  const tagList = [...new Set((t.match(/#\S+/g) || []).map(x => x.slice(1)))];
+  const tagList = [...new Set((t.match(/#\S+/g) || []).map(x => x.slice(1).toUpperCase()))];
   t = t.replace(/#\S+/g, ' ').replace(/不重要|不紧急|重要|紧急/g, ' ').replace(/\s+/g, ' ').trim();
   return { t, q, tagList };
 }

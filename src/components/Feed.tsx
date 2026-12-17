@@ -181,7 +181,7 @@ function FollowCard({ item, lead, submitter, doneText, fresh, meEmpId, readAt, e
   )
 }
 
-/* 动态页：全部 = 部门/个人的未完成事项流；@我的 = 执行或归属是我的任务；
+/* 动态页：全部 = 部门/个人的未完成事项流；@我的 = 执行或归属是我的未完成事项；
    我提交的 = 我交出去的任务。已完成的事项不进主流，由中栏已完成清单承接。 */
 export default function Feed({ items, deptList, empList, empMap, meEmpId, readAt, newsCount, atNewsCount, onEdit, onAdd, onAddDone, onReply, onToggle, onDelete }: {
   items: Item[]
@@ -284,15 +284,11 @@ export default function Feed({ items, deptList, empList, empMap, meEmpId, readAt
     })
   }, [items, meEmpId])
 
-  /* @我的：执行员工或归属员工是我。别人的留言是我的未读互动。 */
+  /* @我的：执行员工或归属员工是我的未完成事项，完成的进下方已完成清单。别人的留言是我的未读互动。 */
   const atList = useMemo(() => {
     if (!meEmpId) return []
-    return items.filter(i => i.execEmpId === meEmpId || i.empId === meEmpId).sort((a, b) => {
-      const da = statusOf(a) === 2, db = statusOf(b) === 2
-      if (da !== db) return da ? 1 : -1
-      if (!da) return (a.due || 9e15) - (b.due || 9e15)
-      return (b.at || 0) - (a.at || 0)
-    })
+    return items.filter(i => statusOf(i) !== 2 && (i.execEmpId === meEmpId || i.empId === meEmpId))
+      .sort((a, b) => (a.due || 9e15) - (b.due || 9e15))
   }, [items, meEmpId])
 
   /* 标签头分组小计：一行说清待跟进与已完结的盘子。 */
@@ -406,7 +402,7 @@ export default function Feed({ items, deptList, empList, empMap, meEmpId, readAt
 
         {!!meEmpId && !!atList.length && <>
         <div className="feed-none minestat">
-          {'待完成 ' + atCnt.open + ' · 进行中 ' + atCnt.doing + ' · 已完成 ' + atCnt.done}
+          {'待完成 ' + atCnt.open + ' · 进行中 ' + atCnt.doing}
         </div>
         {atList.map(i => {
           /* 卡片主体人 = 提交人：谁把这件事交给我；自己提交给自己的显示「我」。 */
